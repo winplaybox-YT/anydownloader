@@ -60,6 +60,8 @@ ENABLED = _e("TRANSCRIBE_ENABLED", "1") != "0"
 DATA_DIR = os.path.abspath(_e("TRANSCRIBE_DATA_DIR") or os.path.join(_e("JOBS_DIR", "/tmp/ovd_jobs"), "transcribe"))
 MAX_UPLOAD_MB = _int("TRANSCRIBE_MAX_UPLOAD_MB", 200, 1, 4096)
 MAX_MINUTES = _int("TRANSCRIBE_MAX_MINUTES", 300, 1, 600)  # server hard cap; plans set the real per-file limit
+# The shared "base" model is fine for English but garbles Hindi and other languages (e.g. Hindi in Urdu script).
+ACCURATE_MODEL = os.environ.get("TRANSCRIBE_ACCURATE_MODEL", "large-v3-turbo").strip()
 MAX_PENDING = _int("TRANSCRIBE_MAX_PENDING", 12, 1, 500)
 CONCURRENCY = _int("TRANSCRIBE_CONCURRENCY", 1, 1, 4)
 RETENTION_MIN = _int("TRANSCRIBE_RETENTION_MINUTES", 60, 5, 7 * 24 * 60)
@@ -373,6 +375,55 @@ def _wav_seconds(wav: str) -> float:
         return max(0.0, (os.path.getsize(wav) - 44) / 32000.0)  # 16 kHz mono s16le
 
 
+_accurate: Dict[str, Any] = {}
+ACCURATE_MIN_FREE_MB = _int("TRANSCRIBE_ACCURATE_MIN_FREE_MB", 1536, 0, 65536)
+
+
+def _free_memory_mb() -> Optional[int]:
+    """Memory this process can still use: the container (cgroup v2) limit if there is one, else the host's."""
+    try:
+        with open("/sys/fs/cgroup/memory.max") as f:
+            limit = f.read().strip()
+        if limit != "max":
+            with open("/sys/fs/cgroup/memory.current") as f:
+                used = int(f.read())
+            with open("/sys/fs/cgroup/memory.stat") as f:  # file cache the kernel can drop is not really used
+                stat = dict(line.split() for line in f if line.count(" ") == 1)
+            used -= int(stat.get("inactive_file", 0))
+            return (int(limit) - max(0, used)) // (1 << 20)
+    except (OSError, ValueError):
+        pass
+    try:
+        with open("/proc/meminfo") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) // 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+def _accurate_model() -> Any:
+    """Larger model for non-English speech, loaded once on first use (None if disabled or it can't load)."""
+    if not ACCURATE_MODEL or ACCURATE_MODEL == _stt._MODEL_SIZE:
+        return None
+    if "model" not in _accurate:
+        free = _free_memory_mb()
+        if free is not None and free < ACCURATE_MIN_FREE_MB:
+            log.warning("transcribe: only %d MB free, keeping %s for %s", free, _stt._MODEL_SIZE, ACCURATE_MODEL)
+            return None  # not cached: a later job loads it once memory allows
+        try:
+            from faster_whisper import WhisperModel
+
+            cache = os.environ.get("EDITOR_CACHE_DIR")
+            _accurate["model"] = WhisperModel(ACCURATE_MODEL, device="cpu", compute_type="int8",
+                                              download_root=os.path.join(cache, "whisper") if cache else None)
+        except Exception as e:
+            log.warning("transcribe: %s model unavailable, using %s: %s", ACCURATE_MODEL, _stt._MODEL_SIZE, e)
+            _accurate["model"] = None
+    return _accurate["model"]
+
+
 def whisper(wav: str, language: Optional[str], duration: float, progress: Callable[[float], None]) -> Dict[str, Any]:
     """faster-whisper (shared model with Editor/AutoClip). Returns {language, segments:[{s,e,t}]}."""
     if not _stt.available():
@@ -380,9 +431,15 @@ def whisper(wav: str, language: Optional[str], duration: float, progress: Callab
     model, lock = _stt._get_model(), _stt._lock
     lang = None if not language or language == "auto" else language.split("-")[0]
     segments: List[Dict[str, Any]] = []
+    audio = _stt.load_wav16k(wav)
+    opts = dict(vad_filter=True, beam_size=1, condition_on_previous_text=False)
     with lock:
-        segs, info = model.transcribe(_stt.load_wav16k(wav), language=lang, vad_filter=True, beam_size=1,
-                                      condition_on_previous_text=False)
+        segs, info = model.transcribe(audio, language=lang, **opts)  # language is detected here, before decoding
+        detected = lang or getattr(info, "language", None)
+        if detected and detected != "en":
+            better = _accurate_model()
+            if better is not None:
+                segs, info = better.transcribe(audio, language=detected, **opts)
         for s in segs:
             if duration > 0:
                 progress(min(1.0, float(s.end) / duration))

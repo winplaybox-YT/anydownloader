@@ -308,3 +308,39 @@ def test_youtube_rescue_rejects_oversized_audio(monkeypatch, tmp_path):
     with pytest.raises(tr.UserError):
         tr._youtube_rescue("https://youtu.be/x", str(tmp_path))
     assert not big.exists()
+
+
+def test_non_english_speech_uses_accurate_model(monkeypatch, tmp_path):
+    import threading
+    import types
+
+    class Model:
+        def __init__(self, name, lang):
+            self.name, self.lang, self.calls = name, lang, []
+
+        def transcribe(self, audio, language=None, **kw):
+            self.calls.append(language)
+            seg = types.SimpleNamespace(start=0.0, end=1.0, text=self.name, no_speech_prob=0.0)
+            return iter([seg]), types.SimpleNamespace(language=language or self.lang)
+
+    monkeypatch.setattr(tr._stt, "available", lambda: True)
+    monkeypatch.setattr(tr._stt, "_lock", threading.Lock())
+    monkeypatch.setattr(tr._stt, "load_wav16k", lambda p: p)
+    for spoken, want in (("hi", "turbo"), ("en", "base")):
+        base, turbo = Model("base", spoken), Model("turbo", spoken)
+        monkeypatch.setattr(tr._stt, "_get_model", lambda: base)
+        monkeypatch.setattr(tr, "_accurate_model", lambda: turbo)
+        out = tr.whisper("x.wav", "auto", 1.0, lambda f: None)
+        assert out["segments"][0]["t"] == want and out["language"] == spoken
+        assert turbo.calls == ([spoken] if want == "turbo" else [])
+    monkeypatch.setattr(tr, "_accurate_model", lambda: None)  # model can't load: keep base
+    base = Model("base", "hi")
+    monkeypatch.setattr(tr._stt, "_get_model", lambda: base)
+    assert tr.whisper("x.wav", "hi", 1.0, lambda f: None)["segments"][0]["t"] == "base"
+
+
+def test_accurate_model_skipped_when_memory_is_low(monkeypatch):
+    monkeypatch.setattr(tr, "ACCURATE_MODEL", "large-v3-turbo")
+    monkeypatch.setattr(tr, "_accurate", {})
+    monkeypatch.setattr(tr, "_free_memory_mb", lambda: 500)
+    assert tr._accurate_model() is None and "model" not in tr._accurate
