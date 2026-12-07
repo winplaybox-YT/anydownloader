@@ -1,6 +1,7 @@
 """/api/transcribe - OVD Voice: speech/audio/video -> text, plus one-click AI actions. Isolated module.
 
   GET  /api/transcribe/health
+  GET  /api/transcribe/quota         the caller's Voice allowance (guest / free / paid plan)
   POST /api/transcribe/jobs          multipart(file, language) | JSON {url, media_url?|media_token?, language}
   GET  /api/transcribe/jobs/{id}     X-Job-Token
   POST /api/transcribe/ai            JSON {text, action, target_language?}
@@ -31,11 +32,15 @@ from starlette.routing import Route
 try:
     from backend.autoclip import media
     from backend.security.zero_trust import authenticate_admin, client_ip, rate_limit
+    from backend.services.auth_service import resolve_request_identity
+    from backend.services.billing import voice
     from backend.services.llm_router import LLMError, llm_router
     from backend.services.video_editor import transcribe as _stt
 except (ModuleNotFoundError, ImportError):  # pragma: no cover
     from autoclip import media  # type: ignore
     from security.zero_trust import authenticate_admin, client_ip, rate_limit  # type: ignore
+    from services.auth_service import resolve_request_identity  # type: ignore
+    from services.billing import voice  # type: ignore
     from services.llm_router import LLMError, llm_router  # type: ignore
     from services.video_editor import transcribe as _stt  # type: ignore
 
@@ -53,9 +58,7 @@ def _int(name: str, default: int, lo: int, hi: int) -> int:
 ENABLED = _e("TRANSCRIBE_ENABLED", "1") != "0"
 DATA_DIR = os.path.abspath(_e("TRANSCRIBE_DATA_DIR") or os.path.join(_e("JOBS_DIR", "/tmp/ovd_jobs"), "transcribe"))
 MAX_UPLOAD_MB = _int("TRANSCRIBE_MAX_UPLOAD_MB", 200, 1, 4096)
-MAX_MINUTES = _int("TRANSCRIBE_MAX_MINUTES", 30, 1, 600)
-DAILY_LIMIT = _int("TRANSCRIBE_DAILY_LIMIT", 20, 0, 10000)  # 0 = unlimited
-AI_DAILY_LIMIT = _int("TRANSCRIBE_AI_DAILY_LIMIT", 40, 0, 10000)
+MAX_MINUTES = _int("TRANSCRIBE_MAX_MINUTES", 300, 1, 600)  # server hard cap; plans set the real per-file limit
 MAX_PENDING = _int("TRANSCRIBE_MAX_PENDING", 12, 1, 500)
 CONCURRENCY = _int("TRANSCRIBE_CONCURRENCY", 1, 1, 4)
 RETENTION_MIN = _int("TRANSCRIBE_RETENTION_MINUTES", 60, 5, 7 * 24 * 60)
@@ -87,6 +90,20 @@ def _err(status: int, code: str, message: str, **extra: Any) -> JSONResponse:
 
 def _admin(request: Request) -> bool:
     return bool(authenticate_admin(request, allow_bearer_jwt=False))
+
+
+def _identity(request: Request) -> Dict[str, Any]:
+    return resolve_request_identity(request, create_guest=False)
+
+
+async def _tier(request: Request) -> Dict[str, Any]:
+    if _admin(request):
+        return voice.tier({"entitlement": {"unlimited": True}})
+    return voice.tier(await asyncio.to_thread(_identity, request), client_ip(request))
+
+
+def _limit_err(code: str, message: str) -> JSONResponse:
+    return _err(429 if code == "DailyLimit" else 402, code, message, upgrade="/pricing")
 
 
 # --------------------------------------------------------------------------- #
@@ -198,7 +215,12 @@ class UserError(Exception):
     pass
 
 
-def _download_link(url: str, workdir: str, progress: Callable[[float], None]) -> Dict[str, Any]:
+def _too_long(minutes: float, limit: float) -> str:
+    more = "" if limit >= MAX_MINUTES else " Upgrade your plan for longer files."
+    return f"That file is {minutes:.0f} min long. The limit on your plan is {limit:g} min per file.{more}"
+
+
+def _download_link(url: str, workdir: str, progress: Callable[[float], None], limit: float = 0) -> Dict[str, Any]:
     """Audio-only yt-dlp download of a public post. Returns {path, title, duration}."""
     import yt_dlp
 
@@ -223,8 +245,9 @@ def _download_link(url: str, workdir: str, progress: Callable[[float], None]) ->
             if info.get("is_live"):
                 raise UserError("Live streams can't be transcribed. Try again after the stream ends.")
             dur = float(info.get("duration") or 0)
-            if dur and dur > MAX_MINUTES * 60:
-                raise UserError(f"That video is {dur / 60:.0f} min long. The limit is {MAX_MINUTES} min.")
+            limit = limit or MAX_MINUTES
+            if dur and dur > limit * 60:
+                raise UserError(_too_long(dur / 60, limit))
             info = y.process_ie_result(info, download=True)
             path = (info.get("requested_downloads") or [{}])[0].get("filepath") or y.prepare_filename(info)
     except UserError:
@@ -312,6 +335,7 @@ def _run(job_id: str) -> None:
         return
     workdir = _dir(job_id)
     last = [0.0]
+    limit = float(job.get("max_minutes") or MAX_MINUTES)
 
     def stage(name: str, base: int, span: int) -> Callable[[float], None]:
         def prog(frac: float) -> None:
@@ -344,13 +368,13 @@ def _run(job_id: str) -> None:
                     except OSError:
                         pass
             if not src:
-                got = _download_link(job["url"], workdir, stage("downloading", 2, 28))
+                got = _download_link(job["url"], workdir, stage("downloading", 2, 28), limit)
                 src, title = got["path"], got["title"] or title
         wav = os.path.join(workdir, "audio.wav")
         _update(job_id, stage="extracting", progress=32)
         try:
             media.run([media.bin_path("ffmpeg"), "-v", "error", "-y", "-i", src, "-vn", "-ac", "1", "-ar", "16000",
-                       "-t", str(MAX_MINUTES * 60 + 1), "-c:a", "pcm_s16le", wav], 600)
+                       "-t", str(int(limit * 60) + 1), "-c:a", "pcm_s16le", wav], 600)
         except Exception:
             raise UserError("Could not read any audio from that file. Is it a valid audio or video file?")
         if src and os.path.exists(src):
@@ -358,20 +382,31 @@ def _run(job_id: str) -> None:
         duration = _wav_seconds(wav)
         if duration < 0.3:
             raise UserError("That file has no audio.")
-        if duration > MAX_MINUTES * 60:
-            raise UserError(f"Audio is longer than {MAX_MINUTES} min. Trim it and try again.")
+        if duration > limit * 60:
+            raise UserError(_too_long(duration / 60, limit))
         _update(job_id, stage="transcribing", progress=35)
         out = whisper(wav, job.get("language"), duration, stage("transcribing", 35, 63))
         os.unlink(wav)
         text = " ".join(s["t"] for s in out["segments"]).strip()
         result = {"language": out["language"], "duration": round(duration, 2), "title": title,
                   "text": text, "segments": out["segments"], "words": len(text.split())}
+        if job.get("voice"):
+            try:
+                result["credits_used"] = voice.finish_file(job["voice"], duration, job_id)
+            except Exception:
+                log.exception("voice usage for job %s not recorded", job_id)
         _update(job_id, status="done", stage="done", progress=100, result=result, source_path=None)
-    except UserError as e:
-        _update(job_id, status="error", stage="error", error=str(e))
-    except Exception:
-        log.exception("transcribe job %s failed", job_id)
-        _update(job_id, status="error", stage="error", error="Transcription failed. Please try again.")
+    except Exception as e:
+        if isinstance(e, UserError):
+            _update(job_id, status="error", stage="error", error=str(e))
+        else:
+            log.exception("transcribe job %s failed", job_id)
+            _update(job_id, status="error", stage="error", error="Transcription failed. Please try again.")
+        if job.get("voice"):
+            try:
+                voice.refund_file(job["voice"])
+            except Exception:
+                log.exception("voice refund for job %s failed", job_id)
     finally:
         for n in os.listdir(workdir) if os.path.isdir(workdir) else []:
             if n != "meta.json":
@@ -402,7 +437,12 @@ async def health(request: Request) -> Response:
     return JSONResponse({"ok": True, "service": "transcribe", "enabled": ENABLED, "speech": _stt.available(),
                          "ffmpeg": ff, "ai": ai, "actions": sorted(AI_ACTIONS),
                          "limits": {"max_upload_mb": MAX_UPLOAD_MB, "max_minutes": MAX_MINUTES,
-                                    "daily": DAILY_LIMIT}}, headers=NO_STORE)
+                                    "daily": voice.FREE["guest"][2]}}, headers=NO_STORE)
+
+
+async def quota(request: Request) -> Response:
+    t = await _tier(request)
+    return JSONResponse({"ok": True, "quota": await asyncio.to_thread(voice.summary, t)}, headers=NO_STORE)
 
 
 def _clean_lang(v: Any) -> str:
@@ -453,16 +493,17 @@ async def create_job(request: Request) -> Response:
         if media_url and not media_url.startswith("https://"):
             media_url = ""
 
-    if not admin and DAILY_LIMIT:
-        ok, _ = await asyncio.to_thread(rate_limit, "transcribe:day", client_ip(request), DAILY_LIMIT, 86400)
-        if not ok:
-            if upload is not None:
-                await upload.close()
-            return _err(429, "DailyLimit", f"The free limit is {DAILY_LIMIT} transcriptions per day. Come back tomorrow.")
+    t = await _tier(request)
+    denied = await asyncio.to_thread(voice.start_file, t)
+    if denied:
+        if upload is not None:
+            await upload.close()
+        return _limit_err(*denied)
+    plan = {"voice": t, "max_minutes": min(t["max_minutes"] or MAX_MINUTES, MAX_MINUTES)}
 
     if upload is not None:
         name = os.path.basename(upload.filename or "audio")[:120]
-        job, token = await asyncio.to_thread(_create, source_kind="upload", name=name, language=language)
+        job, token = await asyncio.to_thread(_create, source_kind="upload", name=name, language=language, **plan)
         dest = os.path.join(_dir(job["id"]), "source" + ext)
         size, limit = 0, MAX_UPLOAD_MB * 1024 * 1024
         try:
@@ -483,7 +524,7 @@ async def create_job(request: Request) -> Response:
         job = await asyncio.to_thread(_update, job["id"], source_path=dest)
     else:
         job, token = await asyncio.to_thread(_create, source_kind="url", url=url, media_url=media_url or None,
-                                             name=url, language=language)
+                                             name=url, language=language, **plan)
     return JSONResponse({"ok": True, "job": _public(job), "token": token}, status_code=201, headers=NO_STORE,
                         background=BackgroundTask(_process, job["id"]))
 
@@ -513,10 +554,9 @@ async def ai_action(request: Request) -> Response:
     target = re.sub(r"[^A-Za-z \-()]", "", str(body.get("target_language") or ""))[:40].strip()
     if action == "translate" and not target:
         return _err(400, "LanguageMissing", "Pick a language to translate to.")
-    if not _admin(request) and AI_DAILY_LIMIT:
-        ok, _ = await asyncio.to_thread(rate_limit, "transcribe:ai", client_ip(request), AI_DAILY_LIMIT, 86400)
-        if not ok:
-            return _err(429, "DailyLimit", f"The free limit is {AI_DAILY_LIMIT} AI actions per day.")
+    denied = await asyncio.to_thread(voice.start_ai, await _tier(request), action)
+    if denied:
+        return _limit_err(*denied)
     lang_rule = (f"Write the output in {target}." if action == "translate" or target
                  else "Write the output in the same language as the transcript.")
     system = ("You are OVD Voice, an assistant that works with speech transcripts. The user message is a raw "
@@ -539,6 +579,7 @@ async def ai_action(request: Request) -> Response:
 
 routes_transcribe = [
     Route("/api/transcribe/health", health, methods=["GET"]),
+    Route("/api/transcribe/quota", quota, methods=["GET"]),
     Route("/api/transcribe/jobs", create_job, methods=["POST"]),
     Route("/api/transcribe/jobs/{id}", get_job, methods=["GET"]),
     Route("/api/transcribe/ai", ai_action, methods=["POST"]),

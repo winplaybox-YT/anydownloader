@@ -1,11 +1,24 @@
 import { BACKEND_BASE } from './resolveMedia.js';
 
+// Same identity headers as the rest of OVD, so Voice limits follow the user's plan.
+function authHeaders(extra = {}) {
+  const h = { ...extra };
+  try {
+    const token = localStorage.getItem('wpb_token');
+    const guest = localStorage.getItem('wpb_guest_id');
+    if (token) h.Authorization = `Bearer ${token}`;
+    if (guest) h['x-guest-id'] = guest;
+  } catch { /* storage blocked */ }
+  return h;
+}
+
 async function json(res) {
   let body = {};
   try { body = await res.json(); } catch { /* non-JSON error page */ }
   if (!res.ok || body.ok === false) {
     const err = new Error(body.error || (res.status === 413 ? 'That file is too large.' : `Server error (${res.status}). Please try again.`));
     err.code = body.code;
+    err.upgrade = body.upgrade;
     throw err;
   }
   return body;
@@ -25,6 +38,7 @@ export async function startUpload(file, language, onUpload) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `${BACKEND_BASE}/api/transcribe/jobs`);
+    Object.entries(authHeaders()).forEach(([k, v]) => xhr.setRequestHeader(k, v));
     xhr.upload.onprogress = (e) => { if (e.lengthComputable && onUpload) onUpload(e.loaded / e.total); };
     xhr.onload = () => json(new Response(xhr.responseText, { status: xhr.status })).then(jobOf).then(resolve, reject);
     xhr.onerror = () => reject(new Error('Upload failed. Check your connection and try again.'));
@@ -34,7 +48,7 @@ export async function startUpload(file, language, onUpload) {
 
 export async function startLink(url, language, media) {
   return jobOf(await json(await fetch(`${BACKEND_BASE}/api/transcribe/jobs`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ url, language: language || 'auto', media_url: media?.mediaUrl || undefined, media_token: media?.mediaToken || undefined }),
   })));
 }
@@ -52,11 +66,18 @@ export async function pollJob(id, token, { onProgress, signal } = {}) {
 
 export async function runAi(text, action, targetLanguage) {
   const body = await json(await fetch(`${BACKEND_BASE}/api/transcribe/ai`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ text, action, target_language: targetLanguage || undefined }),
   }));
   if (typeof body.result !== 'string') throw new Error(UNAVAILABLE);
   return body.result;
+}
+
+export async function getQuota() {
+  try {
+    const body = await json(await fetch(`${BACKEND_BASE}/api/transcribe/quota`, { headers: authHeaders(), cache: 'no-store' }));
+    return body.quota || null;
+  } catch { return null; }
 }
 
 // Our resolver returns signed variant tokens (served via /api/download?token=); the server turns them back into the CDN file.

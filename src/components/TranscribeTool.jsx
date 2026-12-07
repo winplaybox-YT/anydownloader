@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Mic, Square, Upload, Link2, Loader2, Copy, Check, FileText, FileType2, Captions, Share2, Sparkles, Languages,
-  Trash2, History, ListChecks, Mail, Wand2, AlignLeft, Hash, Heading, X, ClipboardPaste, ChevronDown,
+  Trash2, History, ListChecks, Mail, Wand2, AlignLeft, Hash, Heading, X, ClipboardPaste, ChevronDown, Lock, Crown,
 } from 'lucide-react';
-import { startUpload, startLink, pollJob, runAi, findMedia } from '../utils/transcribeApi.js';
+import { Link } from 'react-router-dom';
+import { startUpload, startLink, pollJob, runAi, findMedia, getQuota } from '../utils/transcribeApi.js';
 import { resolveMedia } from '../utils/resolveMedia.js';
 import { toSrt, toVtt, toTimestamped, toDocx, download, safeName, clock } from '../utils/transcriptExport.js';
 import { SPOKEN_LANGUAGES, TRANSLATE_LANGUAGES } from '../data/transcribeTools.js';
@@ -29,6 +30,21 @@ function Btn({ onClick, icon: Icon, children, primary, disabled, title }) {
   );
 }
 
+const hrs = (m) => (m >= 60 ? `${+(m / 60).toFixed(1)} h` : `${Math.round(m)} min`);
+
+function PlanStrip({ q }) {
+  if (!q || q.unlimited) return null;
+  const left = q.paid
+    ? `${hrs(Math.max(0, q.included_minutes - q.used_minutes))} of ${hrs(q.included_minutes)} left ${q.period === 'day' ? 'today' : 'this month'}`
+    : `${Math.max(0, q.daily - q.files_today)} of ${q.daily} free transcripts left today`;
+  return (
+    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[var(--bg-alt)] px-4 py-2.5 text-xs text-[var(--text-muted)]">
+      <span><b className="text-[var(--text)]">{q.name}</b> · up to {hrs(q.max_minutes)} per file · {left}</span>
+      {!q.paid && <Link to="/pricing" className="inline-flex items-center gap-1 font-bold text-[var(--accent)]"><Crown className="w-3.5 h-3.5" />Unlock hours, translation & Word</Link>}
+    </div>
+  );
+}
+
 function CopyBtn({ text, label = 'Copy' }) {
   const [done, setDone] = useState(false);
   return <Btn icon={done ? Check : Copy} onClick={async () => { try { await navigator.clipboard.writeText(text); setDone(true); setTimeout(() => setDone(false), 1500); } catch { /* denied */ } }}>{done ? 'Copied' : label}</Btn>;
@@ -39,6 +55,8 @@ export default function TranscribeTool({ mode = 'record', accept, placeholder })
   const [language, setLanguage] = useState('auto');
   const [busy, setBusy] = useState(null); // {stage, progress}
   const [error, setError] = useState('');
+  const [upgradeFor, setUpgradeFor] = useState('');
+  const [quota, setQuota] = useState(null);
   const [result, setResult] = useState(null);
   const [text, setText] = useState('');
   const [view, setView] = useState('text');
@@ -57,6 +75,9 @@ export default function TranscribeTool({ mode = 'record', accept, placeholder })
   const resultRef = useRef(null);
 
   useEffect(() => { setTab(mode); setError(''); }, [mode]);
+  useEffect(() => { getQuota().then(setQuota); }, []);
+  const fail = (e) => { setBusy(null); setError(e.message); setUpgradeFor(e.upgrade ? e.message : ''); };
+  const paid = !!quota?.paid;
   useEffect(() => {
     if (!rec) return undefined;
     const t = setInterval(() => setElapsed((Date.now() - rec.start) / 1000), 250);
@@ -79,7 +100,7 @@ export default function TranscribeTool({ mode = 'record', accept, placeholder })
     try {
       const { job, token } = await startUpload(file, language, (f) => setBusy({ stage: 'uploading', progress: Math.round(f * 100) }));
       finish(await pollJob(job.id, token, { onProgress: track }), title || file.name);
-    } catch (e) { setBusy(null); setError(e.message); }
+    } catch (e) { fail(e); } finally { getQuota().then(setQuota); }
   }, [language, finish]);
 
   const transcribeLink = async () => {
@@ -95,7 +116,7 @@ export default function TranscribeTool({ mode = 'record', accept, placeholder })
       }
       const { job, token } = await startLink(url, language, media);
       finish(await pollJob(job.id, token, { onProgress: track }), url);
-    } catch (e) { setBusy(null); setError(e.message); }
+    } catch (e) { fail(e); } finally { getQuota().then(setQuota); }
   };
 
   const pasteLink = async () => {
@@ -175,12 +196,16 @@ export default function TranscribeTool({ mode = 'record', accept, placeholder })
   useEffect(() => () => { try { recorder.current?.stop(); speech.current?.stop(); } catch { /* unmount */ } }, []);
 
   const doAi = async (action) => {
+    if (action === 'translate' && quota && !paid) {
+      setAi((a) => ({ ...a, translate: { label: 'Translation', text: 'Translation is part of the paid plans.', error: true, upgrade: true } }));
+      return;
+    }
     setAiBusy(action);
     try {
       const out = await runAi(text, action, action === 'translate' ? target : undefined);
       setAi((a) => ({ ...a, [action]: { label: action === 'translate' ? `Translation (${target})` : AI.find((x) => x[0] === action)?.[1], text: out } }));
     } catch (e) {
-      setAi((a) => ({ ...a, [action]: { label: 'Error', text: e.message, error: true } }));
+      setAi((a) => ({ ...a, [action]: { label: 'Error', text: e.message, error: true, upgrade: !!e.upgrade } }));
     } finally { setAiBusy(''); }
   };
 
@@ -220,7 +245,7 @@ export default function TranscribeTool({ mode = 'record', accept, placeholder })
                 {rec ? <Square className="w-9 h-9 text-white" fill="currentColor" /> : <Mic className="w-10 h-10 text-[var(--on-primary)]" />}
               </button>
               <p className="mt-3 font-semibold text-[var(--text)]">{rec ? `Recording ${clock(elapsed)} - tap to stop` : 'Tap to record'}</p>
-              <p className="text-sm text-[var(--text-muted)]">Meetings, lectures, voice notes, ideas. Up to 30 minutes.</p>
+              <p className="text-sm text-[var(--text-muted)]">Meetings, lectures, voice notes, ideas.{quota?.max_minutes ? ` Up to ${hrs(quota.max_minutes)} on your plan.` : ''}</p>
               {rec && (
                 <div aria-live="polite" className="mt-4 w-full min-h-16 rounded-xl bg-[var(--bg-alt)] p-3 text-left text-sm text-[var(--text-muted)]">
                   {live || (window.SpeechRecognition || window.webkitSpeechRecognition ? 'Listening...' : 'Live preview is not available in this browser. The full transcript appears when you stop.')}
@@ -268,7 +293,8 @@ export default function TranscribeTool({ mode = 'record', accept, placeholder })
             <div className="mt-2 h-2 rounded-full bg-[var(--bg-alt)] overflow-hidden"><div className="h-full bg-[var(--primary)] transition-all" style={{ width: `${Math.max(3, busy.progress)}%` }} /></div>
           </div>
         )}
-        {error && <p role="alert" className="mt-4 flex items-start gap-2 rounded-2xl bg-[var(--negative-bg)] text-[var(--negative)] px-4 py-3 text-sm font-medium"><X className="w-4 h-4 mt-0.5 shrink-0" />{error}</p>}
+        {error && <p role="alert" className="mt-4 flex items-start gap-2 rounded-2xl bg-[var(--negative-bg)] text-[var(--negative)] px-4 py-3 text-sm font-medium"><X className="w-4 h-4 mt-0.5 shrink-0" /><span>{error}{upgradeFor === error && <> <Link to="/pricing" className="underline font-bold">See plans</Link></>}</span></p>}
+        <PlanStrip q={quota} />
       </div>
 
       {result && (
@@ -296,7 +322,9 @@ export default function TranscribeTool({ mode = 'record', accept, placeholder })
           <div className="mt-4 flex flex-wrap gap-2">
             <CopyBtn text={view === 'text' ? text : toTimestamped(segs)} />
             <Btn icon={FileText} onClick={() => download(`${name}.txt`, text)}>TXT</Btn>
-            <Btn icon={FileType2} onClick={() => download(`${name}.docx`, toDocx(result.title, paragraphs))}>Word</Btn>
+            {quota && !paid
+              ? <Link to="/pricing" title="Word export is in paid plans" className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-xl text-sm font-semibold border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)]"><Lock className="w-4 h-4" />Word</Link>
+              : <Btn icon={FileType2} onClick={() => download(`${name}.docx`, toDocx(result.title, paragraphs))}>Word</Btn>}
             <Btn icon={Captions} onClick={() => download(`${name}.srt`, toSrt(segs))} disabled={!segs.length}>SRT</Btn>
             <Btn icon={Captions} onClick={() => download(`${name}.vtt`, toVtt(segs), 'text/vtt')} disabled={!segs.length}>VTT</Btn>
             {typeof navigator !== 'undefined' && navigator.share && <Btn icon={Share2} onClick={() => navigator.share({ title: result.title, text }).catch(() => {})}>Share</Btn>}
@@ -311,7 +339,7 @@ export default function TranscribeTool({ mode = 'record', accept, placeholder })
                   className="h-10 rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] px-2 text-sm">
                   {TRANSLATE_LANGUAGES.map((l) => <option key={l}>{l}</option>)}
                 </select>
-                <Btn icon={aiBusy === 'translate' ? Loader2 : Languages} disabled={!!aiBusy || !text} onClick={() => doAi('translate')}>Translate</Btn>
+                <Btn icon={aiBusy === 'translate' ? Loader2 : quota && !paid ? Lock : Languages} disabled={!!aiBusy || !text} onClick={() => doAi('translate')}>Translate</Btn>
               </span>
             </div>
             {Object.entries(ai).map(([id, out]) => (
@@ -323,7 +351,7 @@ export default function TranscribeTool({ mode = 'record', accept, placeholder })
                     <button type="button" aria-label="Close" onClick={() => setAi((a) => { const n = { ...a }; delete n[id]; return n; })} className="p-2 rounded-lg hover:bg-[var(--surface)] cursor-pointer"><X className="w-4 h-4" /></button>
                   </div>
                 </div>
-                <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">{out.text}</p>
+                <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed">{out.text}{out.upgrade && <> <Link to="/pricing" className="underline font-bold">See plans</Link></>}</p>
               </div>
             ))}
           </div>
