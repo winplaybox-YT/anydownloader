@@ -74,3 +74,13 @@ def test_free_overflow_spends_credits_but_never_below_zero():
     assert voice.finish_file(t, 25 * 60, "j4", overage=False) == 0  # an earlier, free job
     assert voice.finish_file(t, 25 * 60, "j3", overage=True) == 1  # would be 3, only 1 left
     assert _credits() == 0
+
+
+def test_overage_job_is_free_when_an_earlier_job_failed():
+    t = voice.tier(_user("free", credits=5))
+    for _ in range(t["daily"]):
+        voice.start_file(t)
+    assert voice.start_file(t) == (None, True)
+    voice.refund_file(t)  # an earlier free job failed
+    assert voice.finish_file(t, 25 * 60, "j5", overage=True) == 0
+    assert _credits() == 5

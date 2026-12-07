@@ -150,7 +150,9 @@ def finish_file(t, seconds, job_id, overage=False, use_credits=True):
             _bump(conn, t["owner"], period, seconds=seconds)
             extra = max(0.0, used + seconds - t["included"] * 60) - max(0.0, used - t["included"] * 60)
         else:
-            extra = seconds if overage else 0.0
+            # Still past the count: a slot freed by a failed earlier job makes this one free again.
+            over = overage and _row(conn, t["owner"], _period("day"))["files"] > t["daily"]
+            extra = seconds if over else 0.0
         cost = math.ceil(extra / 60 / MINUTES_PER_CREDIT) if extra > 0 and use_credits else 0
         if cost and t["entity"]:
             et, eid = t["entity"]
