@@ -17,6 +17,10 @@ const COLS = [
     ['Instagram Reel to Text', '/instagram-reel-to-text'], ['YouTube to Text', '/youtube-to-text'],
     ['Meeting Transcription', '/meeting-transcription'], ['WhatsApp Voice to Text', '/whatsapp-voice-to-text'],
   ] },
+  { title: 'Account', links: [
+    ['Creator dashboard', '/dashboard'], ['Credit usage', '/dashboard/usage'], ['Render history', '/dashboard/renders'],
+    ['Buy credits', '/dashboard/credits'], ['Billing', '/dashboard/billing'], ['Plans', '/pricing'],
+  ] },
   { title: 'Company', links: [
     ['Blog and guides', '/blog'], ['Updates', '/updates'], ['Contact', '/contact'],
     ['Terms of Service', '/terms'], ['Privacy Policy', '/privacy'], ['DMCA and security', '/dmca'],
@@ -26,7 +30,7 @@ const COLS = [
 export default function Footer() {
   return (
     <footer className="mt-16 border-t border-[var(--border)] bg-[var(--surface)]" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-12 grid gap-10 md:grid-cols-[1.3fr_repeat(4,1fr)]">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-12 grid gap-10 sm:grid-cols-3 lg:grid-cols-[1.3fr_repeat(5,1fr)]">
         <div>
           <Link to="/" className="inline-flex items-center gap-2" aria-label="OVD home">
             <span className="w-9 h-9 rounded-xl bg-[var(--primary)] text-[var(--on-primary)] grid place-items-center font-extrabold text-lg" style={{ fontFamily: 'var(--font-display)' }}>o</span>
