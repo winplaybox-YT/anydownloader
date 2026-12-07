@@ -288,14 +288,18 @@ class TestGeminiVideo(unittest.IsolatedAsyncioTestCase):
             client = router.client
             post = AsyncMock(return_value=_GeminiResponse('{"ok": true}'))
             with patch.object(client, "post", post):
-                result, provider = await router.complete_json_vision("system", "user", [b"frame"], video=b"video")
+                result, provider = await router.complete_json_vision(
+                    "system", "user", [b"frame-1", b"frame-2"], video=b"video")
             parts = post.await_args.kwargs["json"]["contents"][0]["parts"]
             self.assertEqual(result, {"ok": True})
             self.assertEqual(provider.provider, "gemini")
             self.assertEqual(post.await_count, 1)
-            self.assertEqual(parts[0]["inline_data"]["mime_type"], "video/mp4")
+            self.assertEqual([part["inline_data"]["mime_type"] for part in parts[:-1]],
+                             ["video/mp4", "image/jpeg", "image/jpeg"])
             self.assertEqual(base64.b64decode(parts[0]["inline_data"]["data"]), b"video")
-            self.assertEqual(parts[1], {"text": "user"})
+            self.assertEqual(base64.b64decode(parts[1]["inline_data"]["data"]), b"frame-1")
+            self.assertEqual(base64.b64decode(parts[2]["inline_data"]["data"]), b"frame-2")
+            self.assertEqual(parts[-1], {"text": "user"})
             await client.aclose()
 
     async def test_frame_retry_after_video_failure_counts_no_breaker_failure(self):
@@ -304,15 +308,29 @@ class TestGeminiVideo(unittest.IsolatedAsyncioTestCase):
             client = router.client
             post = AsyncMock(side_effect=[RuntimeError("video failed"), _GeminiResponse('{"ok": true}')])
             with patch.object(client, "post", post):
-                result, provider = await router.complete_json_vision("system", "user", [b"frame"], video=b"video")
+                result, provider = await router.complete_json_vision(
+                    "system", "user", [b"frame-1", b"frame-2"], video=b"video")
             frame_parts = post.await_args_list[1].kwargs["json"]["contents"][0]["parts"]
             self.assertEqual(result, {"ok": True})
             self.assertEqual(provider.provider, "gemini")
             self.assertEqual(post.await_count, 2)
-            self.assertEqual(frame_parts[0]["inline_data"]["mime_type"], "image/jpeg")
-            self.assertEqual(frame_parts[-1], {"text": "user"})
+            self.assertEqual([part["inline_data"]["mime_type"] for part in frame_parts[:-1]],
+                             ["image/jpeg", "image/jpeg"])
+            self.assertTrue(frame_parts[-1]["text"].endswith(
+                "(Note: the full video could not be attached; use only the frames, which are attached.)"))
             self.assertEqual(router.breaker.fails.get("gemini", 0), 0)
             self.assertNotIn("gemini", router.breaker.open_until)
+            await client.aclose()
+
+    async def test_frames_without_video_keep_the_original_text(self):
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "test-key", "LLM_PROVIDER_ORDER": "gemini"}):
+            router = LLMRouter()
+            client = router.client
+            post = AsyncMock(return_value=_GeminiResponse('{"ok": true}'))
+            with patch.object(client, "post", post):
+                await router.complete_json_vision("system", "user", [b"frame"])
+            parts = post.await_args.kwargs["json"]["contents"][0]["parts"]
+            self.assertEqual(parts[-1], {"text": "user"})
             await client.aclose()
 
 

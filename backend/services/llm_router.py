@@ -230,9 +230,13 @@ class LLMRouter:
                     text = "".join(part.get("text", "") for part in cands[0].get("content", {}).get("parts", []))
                     return extract_json(text), text
 
+                image_parts: List[Dict[str, Any]] = [{"inline_data": {"mime_type": "image/jpeg",
+                                                                      "data": base64.b64encode(b).decode()}}
+                                                     for b in images]
                 if video:
                     video_parts = [{"inline_data": {"mime_type": "video/mp4",
-                                                    "data": base64.b64encode(video).decode()}}, {"text": user}]
+                                                    "data": base64.b64encode(video).decode()}},
+                                   *image_parts, {"text": user}]
                     try:
                         obj, text = await request(video_parts)
                         self.breaker.success(p.name)
@@ -242,10 +246,11 @@ class LLMRouter:
                         log.warning("gemini video failed %s", status or type(e).__name__)
 
                 if images:
-                    parts: List[Dict[str, Any]] = [{"inline_data": {"mime_type": "image/jpeg",
-                                                                    "data": base64.b64encode(b).decode()}}
-                                                   for b in images]
-                    parts.append({"text": user})
+                    frame_user = user
+                    if video is not None:
+                        frame_user += ("\n\n(Note: the full video could not be attached; use only the frames, "
+                                       "which are attached.)")
+                    parts = image_parts + [{"text": frame_user}]
                     obj, text = await request(parts)
                     self.breaker.success(p.name)
                     return obj, LLMResult(text, p.name, p.model, int((time.monotonic() - t0) * 1000))
