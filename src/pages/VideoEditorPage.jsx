@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import UserAccountBar from '../components/UserAccountBar';
 import PricingModal from '../components/PricingModal';
+import SafeVideoPlayer from '../components/SafeVideoPlayer';
 import useSessionRevision from '../components/billing/useSessionRevision.js';
 import { BACKEND_BASE, ensureSession, loadSession } from '../utils/session.js';
 
@@ -426,7 +427,12 @@ export default function VideoEditorPage() {
               </button>
             ) : (
               <div className="flex flex-col sm:flex-row gap-4 items-start">
-                <video src={fileUrl} onLoadedMetadata={onMeta} controls playsInline className="w-full sm:w-48 max-h-80 rounded-lg bg-black" />
+                <SafeVideoPlayer
+                  src={fileUrl}
+                  onLoadedMetadata={onMeta}
+                  className="w-full sm:w-48 max-h-80 rounded-lg bg-black"
+                  videoClassName="max-h-80 rounded-lg"
+                />
                 <div className="flex-1 min-w-0 space-y-2">
                   <p className="text-sm font-bold text-[var(--text)] break-all">{file.name}</p>
                   <p className="text-xs text-[var(--text-muted)]">{fmtMB(file.size)}{fileDur ? ` · ${fmtSec(fileDur)}` : ''}</p>
@@ -820,7 +826,11 @@ function JobView({ job, onReset, onOpenPricing }) {
     <div className="space-y-5">
       <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-5 sm:p-6">
         <div className="flex flex-col md:flex-row gap-6">
-          <video src={f('video', true)} controls playsInline className="w-full md:w-72 max-h-[70vh] rounded-xl bg-black self-start" />
+          <SafeVideoPlayer
+            src={f('video', true)}
+            className="w-full md:w-72 max-h-[70vh] rounded-xl bg-black self-start"
+            videoClassName="max-h-[70vh] rounded-xl"
+          />
           <div className="flex-1 min-w-0">
             <h2 className="text-xl font-black text-[var(--text)] mb-1 flex items-center gap-2"><CheckCircle2 className="w-6 h-6 text-[var(--positive)]" />Your video is ready</h2>
             <p className="text-xs text-[var(--text-muted)] mb-4">
