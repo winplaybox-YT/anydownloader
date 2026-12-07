@@ -247,3 +247,52 @@ def test_plan_file_length_limit(client, monkeypatch):
     body = c.post("/api/transcribe/jobs", headers=WEB, files={"file": ("a.wav", _wav_bytes(2.0), "audio/wav")}).json()
     job = _poll(c, body["job"]["id"], body["token"])
     assert job["status"] == "error" and "limit on your plan" in job["error"]
+
+
+def _blocked_ytdlp(monkeypatch):
+    import sys
+    import types
+
+    class YDL:
+        def __init__(self, opts):
+            self.opts = opts
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def extract_info(self, url, download=False):
+            raise RuntimeError("Sign in to confirm you're not a bot")
+
+    monkeypatch.setitem(sys.modules, "yt_dlp", types.SimpleNamespace(YoutubeDL=YDL))
+
+
+def test_youtube_block_uses_homepage_fallbacks(monkeypatch, tmp_path):
+    _blocked_ytdlp(monkeypatch)
+    monkeypatch.setattr(tr, "_youtube_rescue", lambda url, workdir: str(tmp_path / "media.mp3"))
+    got = tr._download_link("https://www.youtube.com/watch?v=jNQXAC9IVRw", str(tmp_path), lambda f: None)
+    assert got["path"].endswith("media.mp3")
+    with pytest.raises(tr.UserError):  # other sites keep the friendly error
+        tr._download_link("https://vimeo.com/1", str(tmp_path), lambda f: None)
+
+
+def test_youtube_rescue_tries_pytubefix_then_worker(monkeypatch, tmp_path):
+    import types
+    calls = []
+
+    def pytube_fails():
+        def download_audio(url, q, d):
+            calls.append("pytubefix")
+            raise RuntimeError("blocked")
+        return types.SimpleNamespace(download_audio=download_audio)
+
+    async def no_worker(url, kind, quality="192"):
+        calls.append(kind)
+        return None
+
+    monkeypatch.setattr(tr, "_main", lambda: types.SimpleNamespace(_yt_fb=pytube_fails, _download_via_worker=no_worker))
+    assert tr._youtube_rescue("https://youtu.be/x", str(tmp_path)) == ""
+    assert calls == ["pytubefix", "audio"]
+    assert tr._is_youtube("https://m.youtube.com/watch?v=1") and not tr._is_youtube("https://notyoutube.com/x")
