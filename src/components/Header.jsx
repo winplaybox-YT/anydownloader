@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
-import { AudioLines, BellPlus, ChevronDown, Menu, Moon, Newspaper, Sun, Wand2, X, Crown, Sparkles, User, LogIn, LogOut, Mail, Gift, Shield, LayoutDashboard } from 'lucide-react';
+import { AudioLines, BellPlus, ChevronDown, Menu, Moon, Newspaper, Sun, Wand2, X, Crown, Sparkles, User, LogIn, LogOut, Mail, Gift, Shield, LayoutDashboard, Smartphone } from 'lucide-react';
 import {
   TwitterXIcon, YoutubeIcon, FacebookIcon, InstagramIcon, TiktokIcon, PinterestIcon, RedditIcon, ThreadsIcon, GlobeIcon, ChromeIcon,
 } from './BrandIcons.jsx';
@@ -541,6 +541,16 @@ export default function Header() {
                       >
                         <LayoutDashboard className="w-4 h-4" />
                         <span>Creator dashboard</span>
+                      </Link>
+                    </li>
+                    <li>
+                      <Link
+                        to="/voice-to-text#install-app"
+                        onClick={() => setDrawer(false)}
+                        className="flex items-center gap-2.5 px-3 h-11 rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] text-xs font-bold"
+                      >
+                        <Smartphone className="w-4 h-4" />
+                        <span>Get the OVD Voice app</span>
                       </Link>
                     </li>
                     {TOOLS.filter(t => t.to !== '/ai-video-editor').map(({ label, to, icon: Icon }) => (

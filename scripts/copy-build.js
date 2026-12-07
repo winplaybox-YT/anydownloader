@@ -109,6 +109,8 @@ const htaccess = `<IfModule mod_rewrite.c>
   RewriteRule . /index.html [L]
 </IfModule>
 
+AddType application/manifest+json .webmanifest
+
 <FilesMatch "^apple-developer-merchantid-domain-association$">
   ForceType text/plain
   Header set Content-Type "text/plain; charset=utf-8"

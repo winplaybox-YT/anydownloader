@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { ShieldCheck, Languages, Sparkles, Smartphone } from 'lucide-react';
 import TranscribeTool from '../components/TranscribeTool.jsx';
+import InstallAppButton from '../components/InstallAppButton.jsx';
 import { TRANSCRIBE_TOOLS, TRANSCRIBE_GROUPS } from '../data/transcribeTools.js';
 import { SITE } from '../seo/pageMeta.js';
 
@@ -51,8 +52,9 @@ export default function TranscribePage({ tool }) {
         <li className="flex items-center gap-1.5"><Languages className="w-4 h-4" />90+ languages</li>
         <li className="flex items-center gap-1.5"><Sparkles className="w-4 h-4" />AI summary and translation</li>
         <li className="flex items-center gap-1.5"><ShieldCheck className="w-4 h-4" />Files deleted after transcription</li>
-        <li className="flex items-center gap-1.5"><Smartphone className="w-4 h-4" />Install as an app</li>
+        <li className="flex items-center gap-1.5"><Smartphone className="w-4 h-4" />Works as a phone app</li>
       </ul>
+      <div className="mt-4"><InstallAppButton /></div>
       <div className="mt-6"><TranscribeTool mode={tool.mode} accept={tool.accept} placeholder={tool.placeholder} /></div>
 
       <section className="mt-12">
