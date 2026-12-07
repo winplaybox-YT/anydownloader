@@ -25,6 +25,7 @@ function saveText(content, filename, type, onToast) {
 const slug = (s, fb) => String(s || fb).slice(0, 30).replace(/[^a-zA-Z0-9_-]/g, '_');
 
 const speechCache = new Map();
+const VOICE_MAX = 1500; // /api/ai/voice reads at most this many characters
 
 export default function AiStudio({ data, title, caption, platform, audios, onDownload, onToast }) {
   const [ai, setAi] = useState(null);
@@ -95,7 +96,7 @@ export default function AiStudio({ data, title, caption, platform, audios, onDow
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, voice }),
       });
       const j = r.ok ? await r.json() : null;
-      if (j && j.ok && j.data_uri) { setVoiceUri(j.data_uri); onToast('Voiceover ready'); }
+      if (j && j.ok && j.data_uri) { setVoiceUri(j.data_uri); onToast(text.length > VOICE_MAX ? 'Voiceover ready (first part of the transcript only)' : 'Voiceover ready'); }
       else onToast('Voiceover failed. Try again.');
     } catch { onToast('Voiceover failed. Try again.'); }
     finally { setSpeaking(false); }
