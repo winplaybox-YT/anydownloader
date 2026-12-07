@@ -10,6 +10,8 @@ from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
 from backend import routes_transcribe as tr
+from backend.services import auth_service as auth
+from backend.services.billing import voice
 
 WEB = {"Origin": "https://ovd.winplaybox.in"}
 
@@ -27,6 +29,10 @@ def _wav_bytes(seconds=1.0):
 @pytest.fixture
 def client(monkeypatch, tmp_path):
     monkeypatch.setattr(tr, "DATA_DIR", str(tmp_path / "transcribe"))
+    monkeypatch.setattr(auth, "DB_PATH", str(tmp_path / "auth.db"))
+    monkeypatch.setattr(auth, "_db_ready", False)
+    monkeypatch.setattr(voice, "_ready", False)
+    monkeypatch.setattr(tr, "_identity", lambda request: {"plan": "plan2", "plan_name": "Creator", "credits": 0})
     monkeypatch.setattr(tr, "rate_limit", lambda *a: (True, 1))
     monkeypatch.setattr(tr, "_sem", None)
     seen = {}
@@ -101,9 +107,12 @@ def test_unreadable_audio_reports_friendly_error(client):
 
 def test_daily_limit(client, monkeypatch):
     c, _ = client
-    monkeypatch.setattr(tr, "rate_limit", lambda bucket, *a: (bucket != "transcribe:day", 0))
+    monkeypatch.setattr(tr, "_identity", lambda request: {"plan": "free", "credits": 0})
+    monkeypatch.setitem(voice.FREE, "guest", ("Guest", 10, 1, 10))
+    ok = c.post("/api/transcribe/jobs", headers=WEB, files={"file": ("a.wav", _wav_bytes(), "audio/wav")}).json()
+    _poll(c, ok["job"]["id"], ok["token"])
     r = c.post("/api/transcribe/jobs", headers=WEB, files={"file": ("a.wav", _wav_bytes(), "audio/wav")})
-    assert r.status_code == 429 and r.json()["code"] == "DailyLimit"
+    assert r.status_code == 429 and r.json()["code"] == "DailyLimit" and r.json()["upgrade"] == "/pricing"
 
 
 def test_old_jobs_are_cleaned_up(client, monkeypatch):
@@ -183,7 +192,7 @@ def test_hls_playlist_media_falls_back_to_ytdlp(client, monkeypatch):
             f.write(b"#EXTM3U\n#EXTINF:4,\nseg0.ts\n")
         return path
 
-    def ytdlp(url, workdir, progress):
+    def ytdlp(url, workdir, progress, limit=0):
         path = os.path.join(workdir, "dl.wav")
         with open(path, "wb") as f:
             f.write(_wav_bytes())
@@ -206,7 +215,7 @@ def test_html_page_media_falls_back_to_ytdlp(client, monkeypatch):
             f.write(b"\n<!DOCTYPE html><html><head><title>YouTube</title></head></html>")
         return path
 
-    def ytdlp(url, workdir, progress):
+    def ytdlp(url, workdir, progress, limit=0):
         assert not os.path.exists(os.path.join(workdir, "source.media"))
         path = os.path.join(workdir, "dl.wav")
         with open(path, "wb") as f:
@@ -219,3 +228,22 @@ def test_html_page_media_falls_back_to_ytdlp(client, monkeypatch):
                                               "media_url": "https://www.youtube.com/watch?v=jNQXAC9IVRw"})
     assert r.status_code == 201, r.text
     assert _poll(c, r.json()["job"]["id"], r.json()["token"])["status"] == "done"
+
+
+def test_quota_and_paid_only_translate_for_guests(client, monkeypatch):
+    c, _ = client
+    q = c.get("/api/transcribe/quota", headers=WEB).json()["quota"]
+    assert q["paid"] and q["max_minutes"] == 120 and q["included_minutes"] == 900
+    monkeypatch.setattr(tr, "_identity", lambda request: {"plan": "free", "credits": 0})
+    q = c.get("/api/transcribe/quota", headers=WEB).json()["quota"]
+    assert q["id"] == "guest" and not q["features"]["translate"]
+    r = c.post("/api/transcribe/ai", headers=WEB, json={"text": "hola", "action": "translate", "target_language": "Hindi"})
+    assert r.status_code == 402 and r.json()["code"] == "PaidFeature"
+
+
+def test_plan_file_length_limit(client, monkeypatch):
+    c, _ = client
+    monkeypatch.setitem(tr.voice.PAID, "plan2", (0.01, 900, "month"))
+    body = c.post("/api/transcribe/jobs", headers=WEB, files={"file": ("a.wav", _wav_bytes(2.0), "audio/wav")}).json()
+    job = _poll(c, body["job"]["id"], body["token"])
+    assert job["status"] == "error" and "limit on your plan" in job["error"]

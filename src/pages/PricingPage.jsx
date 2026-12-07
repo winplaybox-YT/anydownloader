@@ -62,6 +62,7 @@ export const MONTHLY_PLANS = [
     credits: 2,
     badge: 'Free Forever',
     features: [
+      'Voice to Text: 10 transcripts/day (5 without login), 15 min each',
       'Up to 480p SD output (below 720p)',
       '2 free credits daily',
       'Standard voices & styles',
@@ -80,6 +81,7 @@ export const MONTHLY_PLANS = [
     credits: 30,
     badge: 'Popular',
     features: [
+      'Voice to Text: 5 hrs/month, 1 hr per file',
       '720p HD crisp exports',
       '30 render credits per month',
       '60-second video duration',
@@ -99,6 +101,7 @@ export const MONTHLY_PLANS = [
     credits: 75,
     badge: 'Best Value',
     features: [
+      'Voice to Text: 15 hrs/month, 2 hrs per file',
       '1080p Full HD video exports',
       '75 render credits per month',
       '90-second video clips',
@@ -118,6 +121,7 @@ export const MONTHLY_PLANS = [
     credits: 150,
     badge: 'Pro Choice',
     features: [
+      'Voice to Text: 30 hrs/month, 3 hrs per file',
       '2K QHD (1440p) ultra-sharp output',
       '150 render credits per month',
       '2-minute video clips',
@@ -137,6 +141,7 @@ export const MONTHLY_PLANS = [
     credits: 300,
     badge: 'Studio',
     features: [
+      'Voice to Text: 60 hrs/month, 4 hrs per file',
       '3K Ultra (1800p) resolution',
       '300 render credits per month',
       '3-minute long clips',
@@ -156,6 +161,7 @@ export const MONTHLY_PLANS = [
     credits: 600,
     badge: 'Agency',
     features: [
+      'Voice to Text: 120 hrs/month, 5 hrs per file',
       '4K Cinema UHD (2160p) master exports',
       '600 render credits per month',
       '5-minute longform clips',
@@ -175,6 +181,7 @@ export const MONTHLY_PLANS = [
     credits: 1500,
     badge: 'VIP 8K',
     features: [
+      'Voice to Text: 250 hrs/month, 5 hrs per file',
       '8K Ultra (4320p) maximum fidelity',
       '1,500 render credits per month',
       'Hardware-isolated GPU rendering',
@@ -198,6 +205,7 @@ export const YEARLY_PLANS = [
     credits: 30,
     badge: 'Save 20%',
     features: [
+      'Voice to Text: 5 hrs/month, 1 hr per file',
       '720p HD crisp exports',
       '30 render credits every month',
       '60-second video duration',
@@ -217,6 +225,7 @@ export const YEARLY_PLANS = [
     credits: 75,
     badge: 'Best Value (Save 20%)',
     features: [
+      'Voice to Text: 15 hrs/month, 2 hrs per file',
       '1080p Full HD video exports',
       '75 render credits every month',
       '90-second video clips',
@@ -236,6 +245,7 @@ export const YEARLY_PLANS = [
     credits: 150,
     badge: 'Save 20%',
     features: [
+      'Voice to Text: 30 hrs/month, 3 hrs per file',
       '2K QHD (1440p) ultra-sharp output',
       '150 render credits every month',
       '2-minute video clips',
@@ -254,6 +264,7 @@ export const YEARLY_PLANS = [
     credits: 300,
     badge: 'Save 20%',
     features: [
+      'Voice to Text: 60 hrs/month, 4 hrs per file',
       '3K Ultra (1800p) resolution',
       '300 render credits every month',
       '3-minute long clips',
@@ -272,6 +283,7 @@ export const YEARLY_PLANS = [
     credits: 600,
     badge: 'Save 20%',
     features: [
+      'Voice to Text: 120 hrs/month, 5 hrs per file',
       '4K Cinema UHD (2160p) master exports',
       '600 render credits every month',
       '5-minute longform clips',
@@ -290,6 +302,7 @@ export const YEARLY_PLANS = [
     credits: 1500,
     badge: 'VIP 8K (Save 20%)',
     features: [
+      'Voice to Text: 250 hrs/month, 5 hrs per file',
       '8K Ultra (4320p) maximum fidelity',
       '1,500 render credits every month',
       'Hardware-isolated GPU rendering',
@@ -310,6 +323,7 @@ export const CREDIT_PACKS = [
     badge: 'Starter Top-up',
     per_credit_inr: '₹2.99 / credit',
     features: [
+      'Also for Voice to Text: 1 credit = 10 min',
       '100 Render Credits added instantly',
       'Credits never expire',
       'Usable on all unlocked resolutions',
@@ -326,6 +340,7 @@ export const CREDIT_PACKS = [
     badge: 'Popular',
     per_credit_inr: '₹2.33 / credit',
     features: [
+      'Also for Voice to Text: 1 credit = 10 min',
       '300 Render Credits added instantly',
       'Credits never expire',
       'Up to 1440p 2K export support',
@@ -342,6 +357,7 @@ export const CREDIT_PACKS = [
     badge: 'Best Value',
     per_credit_inr: '₹1.99 / credit',
     features: [
+      'Also for Voice to Text: 1 credit = 10 min',
       '500 Render Credits added instantly',
       'Credits never expire',
       'Up to 4K Cinema UHD export eligible',
@@ -358,6 +374,7 @@ export const CREDIT_PACKS = [
     badge: 'VIP Volume',
     per_credit_inr: '₹1.66 / credit',
     features: [
+      'Also for Voice to Text: 1 credit = 10 min',
       '1,500 Render Credits added instantly',
       'Credits never expire',
       'All resolutions (up to 8K Ultra)',
@@ -378,6 +395,7 @@ export const DAY_PASS = {
   credits: 15,
   badge: '1-Day Pass (No Subscription)',
   features: [
+      'Voice to Text: 3 hrs, 90 min per file',
     '15 Render Credits unlocked immediately',
     '1080p Full HD crystal-clear exports',
     '90-second video clips length',

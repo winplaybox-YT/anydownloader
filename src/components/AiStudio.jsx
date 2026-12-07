@@ -67,7 +67,7 @@ export default function AiStudio({ data, title, caption, platform, audios, onDow
     if (!fresh && speechCache.has(src)) { setAi(speechCache.get(src)); return; }
     setLoading(true); setError(''); setProgress(0); setAi(null);
     try {
-      const { job, token } = await startLink(src, 'auto', findMedia(data));
+      const { job, token } = await startLink(src, 'auto', findMedia(data), { auto: true });
       const res = await pollJob(job.id, token, { signal: ctrl.signal, onProgress: (j) => setProgress(j.progress || 0) });
       if (!res?.text) throw new Error('nospeech');
       const segs = res.segments || [];
