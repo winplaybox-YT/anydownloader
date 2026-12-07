@@ -101,6 +101,7 @@ def start_file(t, use_credits=True):
     if t["unlimited"]:
         return None, False
     can_pay = use_credits and t["credits"] >= 1
+    t["day"] = _period("day")  # stored on the job, so a job that ends after midnight settles on its own day
     with _db() as conn:
         if t["paid"]:
             used = _row(conn, t["owner"], _period(t["period"]))["seconds"] / 60
@@ -109,11 +110,11 @@ def start_file(t, use_credits=True):
                 return ("VoiceMinutesUsed", f"You've used your {t['included'] // 60} voice hours. "
                         f"Top up credits (1 credit = {MINUTES_PER_CREDIT} min) or upgrade your plan."), True
         else:
-            overage = _row(conn, t["owner"], _period("day"))["files"] >= t["daily"]
+            overage = _row(conn, t["owner"], t["day"])["files"] >= t["daily"]
             if overage and not can_pay:
                 return ("DailyLimit", f"The free limit is {t['daily']} transcriptions per day. "
                         "Upgrade for hours of transcription every month, or come back tomorrow."), True
-        _bump(conn, t["owner"], _period("day"), files=1)
+        _bump(conn, t["owner"], t["day"], files=1)
     return None, overage
 
 
@@ -123,7 +124,7 @@ def refund_file(t):
         return
     with _db() as conn:
         conn.execute("UPDATE ovd_voice_usage SET files = MAX(0, files - 1) WHERE owner=? AND period=?",
-                     (t["owner"], _period("day")))
+                     (t["owner"], t.get("day") or _period("day")))
 
 
 def start_ai(t, action):
@@ -151,7 +152,7 @@ def finish_file(t, seconds, job_id, overage=False, use_credits=True):
             extra = max(0.0, used + seconds - t["included"] * 60) - max(0.0, used - t["included"] * 60)
         else:
             # Still past the count: a slot freed by a failed earlier job makes this one free again.
-            over = overage and _row(conn, t["owner"], _period("day"))["files"] > t["daily"]
+            over = overage and _row(conn, t["owner"], t.get("day") or _period("day"))["files"] > t["daily"]
             extra = seconds if over else 0.0
         cost = math.ceil(extra / 60 / MINUTES_PER_CREDIT) if extra > 0 and use_credits else 0
         if cost and t["entity"]:

@@ -84,3 +84,13 @@ def test_overage_job_is_free_when_an_earlier_job_failed():
     voice.refund_file(t)  # an earlier free job failed
     assert voice.finish_file(t, 25 * 60, "j5", overage=True) == 0
     assert _credits() == 5
+
+
+def test_job_settles_on_the_day_it_started(monkeypatch):
+    t = voice.tier(_user("free", credits=5))
+    for _ in range(t["daily"]):
+        voice.start_file(t)
+    assert voice.start_file(t) == (None, True)
+    real = voice._period
+    monkeypatch.setattr(voice, "_period", lambda kind, now=None: "d:tomorrow" if kind == "day" else real(kind, now))
+    assert voice.finish_file(t, 5 * 60, "j6", overage=True) == 1
