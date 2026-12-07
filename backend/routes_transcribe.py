@@ -386,7 +386,11 @@ def _free_memory_mb() -> Optional[int]:
             limit = f.read().strip()
         if limit != "max":
             with open("/sys/fs/cgroup/memory.current") as f:
-                return (int(limit) - int(f.read())) // (1 << 20)
+                used = int(f.read())
+            with open("/sys/fs/cgroup/memory.stat") as f:  # file cache the kernel can drop is not really used
+                stat = dict(line.split() for line in f if line.count(" ") == 1)
+            used -= int(stat.get("inactive_file", 0))
+            return (int(limit) - max(0, used)) // (1 << 20)
     except (OSError, ValueError):
         pass
     try:
