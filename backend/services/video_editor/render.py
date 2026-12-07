@@ -119,7 +119,8 @@ def make_analysis_proxy(path: str, out_path: str, duration: float) -> Optional[s
             cmd += ["-an"]
         cmd += ["-movflags", "+faststart", out_path]
         run(cmd, timeout=600)
-        if os.path.exists(out_path) and os.path.getsize(out_path) <= 10 * 1024 * 1024  # Gemini inline requests cap at 20 MB after base64:
+        # Gemini inline requests cap at 20 MB after base64 encoding.
+        if os.path.exists(out_path) and os.path.getsize(out_path) <= 10 * 1024 * 1024:
             return out_path
     except Exception:
         return None
