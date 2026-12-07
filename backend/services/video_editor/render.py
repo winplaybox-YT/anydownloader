@@ -106,6 +106,26 @@ def extract_frames(path: str, out_dir: str, duration: float, n: int = 8) -> List
     return frames
 
 
+def make_analysis_proxy(path: str, out_path: str, duration: float) -> Optional[str]:
+    try:
+        has_audio = probe(path)["has_audio"]
+        os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
+        cmd = [_bin("ffmpeg"), "-hide_banner", "-nostats", "-y", "-i", path, "-t", str(min(duration, 180.0)),
+               "-map", "0:v:0", "-vf", "scale='if(gt(iw,ih),-2,360)':'if(gt(iw,ih),360,-2)'", "-r", "5",
+               "-c:v", "libx264", "-preset", "veryfast", "-crf", "32"]
+        if has_audio:
+            cmd += ["-map", "0:a:0?", "-c:a", "aac", "-ac", "1", "-b:a", "32k"]
+        else:
+            cmd += ["-an"]
+        cmd += ["-movflags", "+faststart", out_path]
+        run(cmd, timeout=600)
+        if os.path.exists(out_path) and os.path.getsize(out_path) <= 15 * 1024 * 1024:
+            return out_path
+    except Exception:
+        return None
+    return None
+
+
 def extract_audio_16k(path: str, dst: str) -> str:
     run([_bin("ffmpeg"), "-v", "error", "-y", "-i", path, "-vn", "-ac", "1", "-ar", "16000", dst], 300)
     return dst
