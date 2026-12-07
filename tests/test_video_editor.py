@@ -1,8 +1,11 @@
+import base64
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 os.environ.setdefault("EDITOR_WORK_DIR", tempfile.mkdtemp(prefix="ed_test_"))
@@ -11,8 +14,8 @@ from starlette.testclient import TestClient
 
 from backend.main import app
 from backend import routes_editor
-from backend.services.llm_router import LLMError, LLMResult
-from backend.services.video_editor import captions, options, pipeline, planner
+from backend.services.llm_router import LLMError, LLMResult, LLMRouter
+from backend.services.video_editor import captions, options, pipeline, planner, render
 
 ORIGIN = {"Origin": "https://ovd.winplaybox.in"}
 
@@ -71,6 +74,24 @@ class TestCaptions(unittest.TestCase):
 
 
 class TestPlanner(unittest.TestCase):
+    def _prompt(self, voice_gender="", mode="ai_mix"):
+        return planner._script_prompt(brief="", channel="", lang="hi", caption_script="roman", duration=10,
+                                      frame_times=[], transcript="", mode=mode, user_script="",
+                                      voice_gender=voice_gender)
+
+    def test_script_prompt_uses_narrator_gender_grammar(self):
+        female = self._prompt("Female")
+        self.assertIn("rahi hoon", female)
+        self.assertNotIn("raha hoon", female)
+
+        male = self._prompt("Male")
+        self.assertIn("raha hoon", male)
+        self.assertNotIn("rahi hoon", male)
+
+        for prompt in (self._prompt(), self._prompt("Female", mode="original")):
+            self.assertNotIn("rahi hoon", prompt)
+            self.assertNotIn("raha hoon", prompt)
+
     def test_validate_script_repairs_order_and_bounds(self):
         out = planner.validate_script({"lines": [
             {"start": 5, "tts": "b", "caption": "B"},
@@ -104,6 +125,24 @@ class TestPlanner(unittest.TestCase):
 
 
 class TestPlannerFallback(unittest.IsolatedAsyncioTestCase):
+    async def test_plan_script_forwards_video_and_gender_to_gemini(self):
+        response = {
+            "summary": "A person walks.",
+            "mood": "informative",
+            "hook": {"title": "WATCH"},
+            "end_card": {"title": "FOLLOW"},
+            "lines": [{"start": 0.5, "tts": "main dekh rahi hoon", "caption": "main dekh rahi hoon"}],
+        }
+        with patch.object(planner.llm_router, "complete_json_vision", new_callable=AsyncMock) as complete:
+            complete.return_value = response, LLMResult("", "gemini", "model", 10)
+            await planner.plan_script(frames=[b"frame"], frame_times=[0.5], brief="", channel="", lang="hi",
+                                      caption_script="roman", duration=10, transcript="", mode="ai_mix",
+                                      voice_gender="Female", video=b"video")
+        prompt = complete.await_args.args[1]
+        self.assertTrue(prompt.startswith("The full video (with its audio) is attached, and frames from it in order:"))
+        self.assertIn("rahi hoon", prompt)
+        self.assertEqual(complete.await_args.kwargs["video"], b"video")
+
     async def test_unusable_provider_script_is_marked_as_fallback(self):
         with patch.object(planner.llm_router, "complete_json_vision", return_value=(
                 {"lines": []}, LLMResult("", "provider", "model", 10))):
@@ -126,7 +165,9 @@ class TestPlannerFallback(unittest.IsolatedAsyncioTestCase):
         voiceover.assert_not_called()
         self.assertIsNone(render.call_args.kwargs["vo_path"])
         self.assertTrue(job["result"]["voiceover_skipped"])
-        self.assertIn("Voiceover was skipped", job["warnings"][0])
+        self.assertIn("The AI script writer was busy, so a simple script was used. The AI part of the cost is refunded.",
+                      job["warnings"])
+        self.assertTrue(any("Voiceover was skipped" in warning for warning in job["warnings"]))
         self.assertIn("anullsrc", pipeline.render._audio_chain("ai_replace", True, False)[0])
 
     async def test_all_providers_fail_and_script_fallback_returns_a_plan(self):
@@ -227,6 +268,91 @@ class TestOptions(unittest.TestCase):
         self.assertTrue(options.voice_ok_for("hm_omega", "hi"))
         self.assertFalse(options.voice_ok_for("hm_omega", "ta"))
         self.assertTrue(options.voice_ok_for("af_heart", "en-in"))
+
+
+class _GeminiResponse:
+    def __init__(self, text):
+        self.text = text
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return {"candidates": [{"content": {"parts": [{"text": self.text}]}}]}
+
+
+class TestGeminiVideo(unittest.IsolatedAsyncioTestCase):
+    async def test_vision_uses_video_before_frames(self):
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "test-key", "LLM_PROVIDER_ORDER": "gemini"}):
+            router = LLMRouter()
+            client = router.client
+            post = AsyncMock(return_value=_GeminiResponse('{"ok": true}'))
+            with patch.object(client, "post", post):
+                result, provider = await router.complete_json_vision(
+                    "system", "user", [b"frame-1", b"frame-2"], video=b"video")
+            parts = post.await_args.kwargs["json"]["contents"][0]["parts"]
+            self.assertEqual(result, {"ok": True})
+            self.assertEqual(provider.provider, "gemini")
+            self.assertEqual(post.await_count, 1)
+            self.assertEqual([part["inline_data"]["mime_type"] for part in parts[:-1]],
+                             ["video/mp4", "image/jpeg", "image/jpeg"])
+            self.assertEqual(base64.b64decode(parts[0]["inline_data"]["data"]), b"video")
+            self.assertEqual(base64.b64decode(parts[1]["inline_data"]["data"]), b"frame-1")
+            self.assertEqual(base64.b64decode(parts[2]["inline_data"]["data"]), b"frame-2")
+            self.assertEqual(parts[-1], {"text": "user"})
+            await client.aclose()
+
+    async def test_frame_retry_after_video_failure_counts_no_breaker_failure(self):
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "test-key", "LLM_PROVIDER_ORDER": "gemini"}):
+            router = LLMRouter()
+            client = router.client
+            post = AsyncMock(side_effect=[RuntimeError("video failed"), _GeminiResponse('{"ok": true}')])
+            with patch.object(client, "post", post):
+                result, provider = await router.complete_json_vision(
+                    "system", "user", [b"frame-1", b"frame-2"], video=b"video")
+            frame_parts = post.await_args_list[1].kwargs["json"]["contents"][0]["parts"]
+            self.assertEqual(result, {"ok": True})
+            self.assertEqual(provider.provider, "gemini")
+            self.assertEqual(post.await_count, 2)
+            self.assertEqual([part["inline_data"]["mime_type"] for part in frame_parts[:-1]],
+                             ["image/jpeg", "image/jpeg"])
+            self.assertTrue(frame_parts[-1]["text"].endswith(
+                "(Note: the full video could not be attached; use only the frames, which are attached.)"))
+            self.assertEqual(router.breaker.fails.get("gemini", 0), 0)
+            self.assertNotIn("gemini", router.breaker.open_until)
+            await client.aclose()
+
+    async def test_frames_without_video_keep_the_original_text(self):
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "test-key", "LLM_PROVIDER_ORDER": "gemini"}):
+            router = LLMRouter()
+            client = router.client
+            post = AsyncMock(return_value=_GeminiResponse('{"ok": true}'))
+            with patch.object(client, "post", post):
+                await router.complete_json_vision("system", "user", [b"frame"])
+            parts = post.await_args.kwargs["json"]["contents"][0]["parts"]
+            self.assertEqual(parts[-1], {"text": "user"})
+            await client.aclose()
+
+
+@unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg is required for analysis proxy tests")
+class TestAnalysisProxy(unittest.TestCase):
+    def test_builds_360_pixel_short_side_proxy_with_audio(self):
+        with tempfile.TemporaryDirectory() as work_dir:
+            source = os.path.join(work_dir, "source.mp4")
+            proxy = os.path.join(work_dir, "analysis.mp4")
+            subprocess.run([shutil.which("ffmpeg"), "-v", "error", "-y", "-f", "lavfi", "-i",
+                            "testsrc=d=2:s=640x360", "-f", "lavfi", "-i", "sine=d=2", "-shortest",
+                            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", source], check=True,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            self.assertEqual(render.make_analysis_proxy(source, proxy, 2), proxy)
+            info = render.probe(proxy)
+            self.assertEqual(min(info["width"], info["height"]), 360)
+            self.assertTrue(info["has_audio"])
+
+    def test_missing_input_returns_none(self):
+        with tempfile.TemporaryDirectory() as work_dir:
+            self.assertIsNone(render.make_analysis_proxy(os.path.join(work_dir, "missing.mp4"),
+                                                         os.path.join(work_dir, "analysis.mp4"), 2))
 
 
 class TestEditorRoutes(unittest.TestCase):
