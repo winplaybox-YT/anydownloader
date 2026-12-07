@@ -286,3 +286,33 @@ def test_resolve_uses_pytubefix_when_ytdlp_blocked(monkeypatch):
     labels = [v["label"] for v in data["videos"]]
     assert len(labels) == 3 and not any("1080" in l for l in labels)  # only qualities that exist
     assert len(data["audios"]) == 2 and data["audios"][0]["bitrate"] == 320
+
+
+def test_download_audio_names_file_after_platform(monkeypatch):
+    import os
+    from starlette.testclient import TestClient
+    import main
+
+    def fake_task(url, quality, out_tmpl):
+        with open(os.path.join(os.path.dirname(out_tmpl), "media.mp3"), "wb") as f:
+            f.write(b"ID3fake")
+    monkeypatch.setattr(main, "run_download_audio_task", fake_task)
+    monkeypatch.setattr(main, "_is_public_http_url", lambda u: True)
+    r = TestClient(main.app).get("/api/download_audio", params={"url": "https://cdn.example.com/reel.mp4", "quality": "192",
+                                 "title": "Morning walk", "platform": "instagram"}, headers={"Origin": "https://ovd.winplaybox.in"})
+    assert r.status_code == 200, r.text
+    assert r.headers["content-type"] == "audio/mpeg"
+    assert "instagram_192kbps_Audio_MP3.mp3" in r.headers["content-disposition"]
+
+
+def test_legacy_audio_keeps_real_extension():
+    import main
+
+    d = main.map_legacy_to_normalized({"title": "Clip", "audio_formats": [
+        {"quality": "192 kbps Standard Audio", "format": "MP3", "url": "https://cdn.example.com/v.mp4",
+         "stream_url": "/api/stream?url=https%3A%2F%2Fcdn.example.com%2Fv.mp4&filename=a.mp3"},
+        {"quality": "Original Stream (M4A)", "format": "m4a", "url": "https://cdn.example.com/a.m4a",
+         "stream_url": "/api/stream?url=https%3A%2F%2Fcdn.example.com%2Fa.m4a&filename=a.m4a"},
+    ]}, "facebook", "https://www.facebook.com/watch?v=1")
+    audios = d.get("audios") or d["data"]["audios"]
+    assert [a["ext"] for a in audios] == ["mp3", "m4a"]
