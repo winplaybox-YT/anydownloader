@@ -337,3 +337,10 @@ def test_non_english_speech_uses_accurate_model(monkeypatch, tmp_path):
     base = Model("base", "hi")
     monkeypatch.setattr(tr._stt, "_get_model", lambda: base)
     assert tr.whisper("x.wav", "hi", 1.0, lambda f: None)["segments"][0]["t"] == "base"
+
+
+def test_accurate_model_skipped_when_memory_is_low(monkeypatch):
+    monkeypatch.setattr(tr, "ACCURATE_MODEL", "large-v3-turbo")
+    monkeypatch.setattr(tr, "_accurate", {})
+    monkeypatch.setattr(tr, "_free_memory_mb", lambda: 500)
+    assert tr._accurate_model() is None and "model" not in tr._accurate

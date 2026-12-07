@@ -376,6 +376,27 @@ def _wav_seconds(wav: str) -> float:
 
 
 _accurate: Dict[str, Any] = {}
+ACCURATE_MIN_FREE_MB = _int("TRANSCRIBE_ACCURATE_MIN_FREE_MB", 1536, 0, 65536)
+
+
+def _free_memory_mb() -> Optional[int]:
+    """Memory this process can still use: the container (cgroup v2) limit if there is one, else the host's."""
+    try:
+        with open("/sys/fs/cgroup/memory.max") as f:
+            limit = f.read().strip()
+        if limit != "max":
+            with open("/sys/fs/cgroup/memory.current") as f:
+                return (int(limit) - int(f.read())) // (1 << 20)
+    except (OSError, ValueError):
+        pass
+    try:
+        with open("/proc/meminfo") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) // 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
 
 
 def _accurate_model() -> Any:
@@ -383,6 +404,10 @@ def _accurate_model() -> Any:
     if not ACCURATE_MODEL or ACCURATE_MODEL == _stt._MODEL_SIZE:
         return None
     if "model" not in _accurate:
+        free = _free_memory_mb()
+        if free is not None and free < ACCURATE_MIN_FREE_MB:
+            log.warning("transcribe: only %d MB free, keeping %s for %s", free, _stt._MODEL_SIZE, ACCURATE_MODEL)
+            return None  # not cached: a later job loads it once memory allows
         try:
             from faster_whisper import WhisperModel
 
