@@ -24,6 +24,8 @@ function saveText(content, filename, type, onToast) {
 
 const slug = (s, fb) => String(s || fb).slice(0, 30).replace(/[^a-zA-Z0-9_-]/g, '_');
 
+const speechCache = new Map();
+
 export default function AiStudio({ data, title, caption, platform, audios, onDownload, onToast }) {
   const [ai, setAi] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -46,21 +48,29 @@ export default function AiStudio({ data, title, caption, platform, audios, onDow
     return j;
   }
 
-  async function load() {
+  const src = data.sourceUrl || data.url || '';
+  useEffect(() => { if (ai?.is_real_speech && src) speechCache.set(src, ai); }, [ai, src]);
+
+  async function load(fresh = true) {
     if (loading) return;
     abortRef.current?.abort();
     const ctrl = new AbortController(); abortRef.current = ctrl;
+    if (!fresh && speechCache.has(src)) { setAi(speechCache.get(src)); return; }
     setLoading(true); setError(''); setProgress(0); setAi(null);
-    const src = data.sourceUrl || data.url || '';
     try {
       const { job, token } = await startLink(src, 'auto', findMedia(data));
       const res = await pollJob(job.id, token, { signal: ctrl.signal, onProgress: (j) => setProgress(j.progress || 0) });
       if (!res?.text) throw new Error('nospeech');
       const segs = res.segments || [];
+      // AI extras can land after the tab closed; keep them in the cache so a reopen shows them.
+      const patch = (p) => {
+        if (!ctrl.signal.aborted) setAi((a) => a && { ...a, ...p });
+        else if (speechCache.has(src)) speechCache.set(src, { ...speechCache.get(src), ...p });
+      };
       setAi({ is_real_speech: true, transcript: res.text, srt: toSrt(segs), vtt: toVtt(segs), caption: '', hashtags: '', hooks: [], language: res.language, words: res.words });
       setLoading(false);
-      runAi(res.text, 'summary').then((t) => !ctrl.signal.aborted && setAi((a) => a && { ...a, summary: t })).catch(() => {});
-      runAi(res.text, 'social').then((t) => !ctrl.signal.aborted && setAi((a) => a && { ...a, caption: t })).catch(() => {});
+      runAi(res.text, 'summary').then((t) => patch({ summary: t })).catch(() => {});
+      runAi(res.text, 'social').then((t) => patch({ caption: t })).catch(() => {});
       return;
     } catch (e) {
       if (e?.name === 'AbortError') return;
@@ -74,7 +84,7 @@ export default function AiStudio({ data, title, caption, platform, audios, onDow
   }
 
 
-  useEffect(() => { load(); return () => abortRef.current?.abort(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { load(false); return () => abortRef.current?.abort(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function speak() {
     const text = ai?.transcript || caption || title;
@@ -106,7 +116,7 @@ export default function AiStudio({ data, title, caption, platform, audios, onDow
           </p>
         </div>
         {!loading && (
-          <button type="button" onClick={load} className="shrink-0 h-9 px-3 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-sm font-semibold flex items-center gap-1.5">
+          <button type="button" onClick={() => load()} className="shrink-0 h-9 px-3 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-sm font-semibold flex items-center gap-1.5">
             <RotateCw className="w-4 h-4" /> Redo
           </button>
         )}
@@ -121,7 +131,7 @@ export default function AiStudio({ data, title, caption, platform, audios, onDow
 
       {error && !loading && (
         <div role="alert" className="rounded-2xl bg-[var(--negative-bg)] p-4 text-sm flex items-center justify-between gap-3">
-          <span>{error}</span><button type="button" onClick={load} className="font-semibold underline">Try again</button>
+          <span>{error}</span><button type="button" onClick={() => load()} className="font-semibold underline">Try again</button>
         </div>
       )}
 
