@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
-import { AudioLines, BellPlus, ChevronDown, Menu, Moon, Newspaper, Sun, Wand2, X, Crown, Sparkles, User, LogIn, LogOut, Mail, Gift, Shield } from 'lucide-react';
+import { AudioLines, BellPlus, ChevronDown, Menu, Moon, Newspaper, Sun, Wand2, X, Crown, Sparkles, User, LogIn, LogOut, Mail, Gift, Shield, LayoutDashboard } from 'lucide-react';
 import {
   TwitterXIcon, YoutubeIcon, FacebookIcon, InstagramIcon, TiktokIcon, PinterestIcon, RedditIcon, ThreadsIcon, GlobeIcon, ChromeIcon,
 } from './BrandIcons.jsx';
@@ -37,7 +37,7 @@ function GoogleGIcon({ className = 'w-4 h-4' }) {
 }
 
 const linkCls = ({ isActive }) =>
-  `h-10 px-3 rounded-xl text-sm font-semibold flex items-center gap-2 transition-colors ${
+  `h-10 px-3 rounded-xl text-sm font-semibold whitespace-nowrap flex items-center gap-2 transition-colors ${
     isActive ? 'bg-[var(--text)] text-[var(--bg)]' : 'text-[var(--text)] hover:bg-[var(--bg-alt)]'
   }`;
 
@@ -225,6 +225,7 @@ export default function Header() {
               <span>Plans</span>
               <span className="px-1.5 py-0.5 rounded text-[10px] font-black uppercase bg-amber-500/15 text-amber-500 border border-amber-500/30">7 Tiers</span>
             </NavLink>
+            <NavLink to="/dashboard" className={(a) => linkCls(a).replace(' flex ', ' hidden xl:flex ')}><LayoutDashboard className="w-4 h-4" />Dashboard</NavLink>
             <NavLink to="/blog" className={linkCls}><Newspaper className="w-4 h-4" />Blog</NavLink>
           </nav>
 
@@ -530,6 +531,16 @@ export default function Header() {
                           <span>7-Tier Plans (480p to 8K)</span>
                         </span>
                         <span className="px-1.5 py-0.5 rounded bg-amber-500 text-black text-[9px] font-black uppercase">PRO</span>
+                      </Link>
+                    </li>
+                    <li>
+                      <Link
+                        to="/dashboard"
+                        onClick={() => setDrawer(false)}
+                        className="flex items-center gap-2.5 px-3 h-11 rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] text-xs font-bold"
+                      >
+                        <LayoutDashboard className="w-4 h-4" />
+                        <span>Creator dashboard</span>
                       </Link>
                     </li>
                     {TOOLS.filter(t => t.to !== '/ai-video-editor').map(({ label, to, icon: Icon }) => (

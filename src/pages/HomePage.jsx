@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { AudioLines, ArrowRight } from 'lucide-react';
+import { AudioLines, ArrowRight, LayoutDashboard } from 'lucide-react';
 import DownloaderPage from './DownloaderPage.jsx';
 
 export default function HomePage() {
@@ -16,7 +16,12 @@ export default function HomePage() {
         </Link>
       </div>
       <div className="mx-auto max-w-4xl px-4 pt-3 sm:px-6">
-        <Link to="/dashboard" className="text-sm font-semibold text-[var(--accent)] underline">Open creator dashboard</Link>
+        <Link to="/dashboard"
+          className="flex items-center gap-2 w-full sm:w-fit mx-auto rounded-full border border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--bg-alt)] px-4 py-2 text-sm text-[var(--text)] transition-colors">
+          <LayoutDashboard className="w-4 h-4 shrink-0" />
+          <span className="truncate"><strong>Creator dashboard</strong><span className="hidden sm:inline"> - credits, renders and billing</span></span>
+          <ArrowRight className="w-4 h-4 shrink-0 ml-auto sm:ml-0" />
+        </Link>
       </div>
       <DownloaderPage
         title="Save any video or photo from a link"
