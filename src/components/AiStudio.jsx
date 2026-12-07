@@ -99,9 +99,13 @@ export default function AiStudio({ data, title, caption, platform, audios, onDow
   async function retryExtra(action, key) {
     const text = ai?.transcript;
     if (!text) return;
-    setAi((a) => a && { ...a, [`${key}Failed`]: false });
-    try { const t = await aiWithRetry(text, action); setAi((a) => a && { ...a, [key]: t }); }
-    catch { setAi((a) => a && { ...a, [`${key}Failed`]: true }); }
+    // Also write the cache: the tab may be closed before the retry finishes.
+    const put = (p) => {
+      setAi((a) => a && { ...a, ...p });
+      if (speechCache.has(src)) speechCache.set(src, { ...speechCache.get(src), ...p });
+    };
+    put({ [`${key}Failed`]: false });
+    try { put({ [key]: await aiWithRetry(text, action) }); } catch { put({ [`${key}Failed`]: true }); }
   }
 
   useEffect(() => { load(false); return () => abortRef.current?.abort(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
