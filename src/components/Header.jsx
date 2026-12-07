@@ -114,6 +114,9 @@ export default function Header() {
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
+    // Installed app's status bar follows the page background in light and dark mode.
+    const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+    if (bg) document.querySelectorAll('meta[name="theme-color"]').forEach((m) => m.setAttribute('content', bg));
     try { localStorage.setItem('ovd_theme', theme); } catch {}
   }, [theme]);
 
