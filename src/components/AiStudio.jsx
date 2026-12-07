@@ -32,7 +32,6 @@ export default function AiStudio({ data, title, caption, platform, audios, onDow
   const [speaking, setSpeaking] = useState(false);
   const [voiceUri, setVoiceUri] = useState(null);
   const [copied, setCopied] = useState('');
-  const started = useRef(false);
   const abortRef = useRef(null);
   const [progress, setProgress] = useState(0);
 
@@ -74,9 +73,8 @@ export default function AiStudio({ data, title, caption, platform, audios, onDow
     } finally { if (!ctrl.signal.aborted) setLoading(false); }
   }
 
-  useEffect(() => () => abortRef.current?.abort(), []);
 
-  useEffect(() => { if (!started.current) { started.current = true; load(); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { load(); return () => abortRef.current?.abort(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function speak() {
     const text = ai?.transcript || caption || title;
