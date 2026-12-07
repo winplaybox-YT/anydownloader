@@ -13,7 +13,7 @@ const COLS = [
     ['AI Video Editor', '/ai-video-editor'], ['Chrome Extension', '/extension'],
   ] },
   { title: 'Transcribe', links: [
-    ['Voice to Text', '/voice-to-text'], ['MP3 to Text', '/mp3-to-text'], ['Video to Text', '/video-to-text'],
+    ['Voice to Text', '/voice-to-text'], ['Get the app', '/voice-to-text#install-app'], ['MP3 to Text', '/mp3-to-text'], ['Video to Text', '/video-to-text'],
     ['Instagram Reel to Text', '/instagram-reel-to-text'], ['YouTube to Text', '/youtube-to-text'],
     ['Meeting Transcription', '/meeting-transcription'], ['WhatsApp Voice to Text', '/whatsapp-voice-to-text'],
   ] },
