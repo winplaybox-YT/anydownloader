@@ -91,13 +91,17 @@ export default function LoginPage() {
     if (window.google?.accounts?.id) {
       renderGsi();
     } else {
+      // Prerendered sub-route pages (e.g. /ai-video-editor) don't include the GSI script tag.
+      if (!document.querySelector('script[src*="accounts.google.com/gsi/client"]')) {
+        document.head.appendChild(Object.assign(document.createElement('script'), { src: 'https://accounts.google.com/gsi/client', async: true, defer: true }));
+      }
       const interval = setInterval(() => {
         if (window.google?.accounts?.id) {
           clearInterval(interval);
           renderGsi();
         }
       }, 200);
-      const timeout = setTimeout(() => clearInterval(interval), 5000);
+      const timeout = setTimeout(() => clearInterval(interval), 15000);
       return () => {
         clearInterval(interval);
         clearTimeout(timeout);
