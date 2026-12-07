@@ -49,7 +49,10 @@ export default function Footer() {
       </div>
       <div className="border-t border-[var(--border)]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-5 flex flex-col sm:flex-row gap-2 sm:items-center sm:justify-between text-xs text-[var(--text-muted)]">
-          <p>© {new Date().getFullYear()} OVD (ovd.winplaybox.in)</p>
+          <p>
+            © {new Date().getFullYear()} OVD (ovd.winplaybox.in)
+            <span className="ml-2 opacity-70" title={`Built ${__APP_BUILT_AT__}`}>Version {__APP_VERSION__} · build {__APP_BUILD__}</span>
+          </p>
           <p className="max-w-lg">OVD is an independent tool and does not host media. Only download content you own or have permission to save.</p>
         </div>
       </div>
