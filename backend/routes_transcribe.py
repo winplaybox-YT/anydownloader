@@ -293,7 +293,7 @@ def whisper(wav: str, language: Optional[str], duration: float, progress: Callab
     lang = None if not language or language == "auto" else language.split("-")[0]
     segments: List[Dict[str, Any]] = []
     with lock:
-        segs, info = model.transcribe(wav, language=lang, vad_filter=True, beam_size=1,
+        segs, info = model.transcribe(_stt.load_wav16k(wav), language=lang, vad_filter=True, beam_size=1,
                                       condition_on_previous_text=False)
         for s in segs:
             if duration > 0:

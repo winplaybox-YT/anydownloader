@@ -71,7 +71,7 @@ def transcribe(wav16k: str, duration: float, language: Optional[str] = None,
     words: List[Dict[str, Any]] = []
     texts: List[str] = []
     with lock:
-        segs, info = model.transcribe(wav16k, language=lang, word_timestamps=True, vad_filter=True,
+        segs, info = model.transcribe(_ed_tr.load_wav16k(wav16k), language=lang, word_timestamps=True, vad_filter=True,
                                       beam_size=1, condition_on_previous_text=False)
         for s in segs:  # generator: decoding happens while we iterate
             if progress and duration > 0 and progress(min(1.0, float(s.end) / duration)) is False:
