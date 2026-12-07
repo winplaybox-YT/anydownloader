@@ -22,6 +22,7 @@ import secrets
 import shutil
 import time
 import urllib.parse
+import wave
 from typing import Any, Callable, Dict, List, Optional
 
 from starlette.background import BackgroundTask
@@ -305,7 +306,11 @@ def _download_media_url(media_url: str, workdir: str) -> str:
 
 
 def _wav_seconds(wav: str) -> float:
-    return max(0.0, (os.path.getsize(wav) - 44) / 32000.0)  # 16 kHz mono s16le
+    try:
+        with wave.open(wav, "rb") as w:  # reads the data chunk, not FFmpeg's extra header chunks
+            return w.getnframes() / float(w.getframerate())
+    except (wave.Error, EOFError, OSError):
+        return max(0.0, (os.path.getsize(wav) - 44) / 32000.0)  # 16 kHz mono s16le
 
 
 def whisper(wav: str, language: Optional[str], duration: float, progress: Callable[[float], None]) -> Dict[str, Any]:
@@ -392,7 +397,11 @@ def _run(job_id: str) -> None:
                   "text": text, "segments": out["segments"], "words": len(text.split())}
         if job.get("voice"):
             try:
-                result["credits_used"] = voice.finish_file(job["voice"], duration, job_id)
+                if text:
+                    result["credits_used"] = voice.finish_file(job["voice"], duration, job_id,
+                                                               job.get("overage", False), not job.get("auto"))
+                else:
+                    voice.refund_file(job["voice"])
             except Exception:
                 log.exception("voice usage for job %s not recorded", job_id)
         _update(job_id, status="done", stage="done", progress=100, result=result, source_path=None)
@@ -463,7 +472,7 @@ async def create_job(request: Request) -> Response:
     await asyncio.to_thread(cleanup)
 
     ctype = request.headers.get("content-type", "")
-    upload, url, media_url, language = None, "", "", "auto"
+    upload, url, media_url, language, auto = None, "", "", "auto", False
     if ctype.startswith("multipart/form-data"):
         try:
             form = await request.form(max_files=1, max_fields=10)
@@ -485,6 +494,7 @@ async def create_job(request: Request) -> Response:
         if not isinstance(body, dict):
             return _err(400, "BadRequest", "Invalid body.")
         language = _clean_lang(body.get("language"))
+        auto = body.get("auto") is True
         try:
             url = media.check_url(str(body.get("url") or ""))
         except media.SourceError as e:
@@ -494,12 +504,14 @@ async def create_job(request: Request) -> Response:
             media_url = ""
 
     t = await _tier(request)
-    denied = await asyncio.to_thread(voice.start_file, t)
+    # auto: opened by the downloader's Captions tab, so never spend credits without the user asking.
+    denied, overage = await asyncio.to_thread(voice.start_file, t, not auto)
     if denied:
         if upload is not None:
             await upload.close()
         return _limit_err(*denied)
-    plan = {"voice": t, "max_minutes": min(t["max_minutes"] or MAX_MINUTES, MAX_MINUTES)}
+    plan = {"voice": t, "overage": overage, "auto": auto,
+            "max_minutes": min(t["max_minutes"] or MAX_MINUTES, MAX_MINUTES)}
 
     if upload is not None:
         name = os.path.basename(upload.filename or "audio")[:120]

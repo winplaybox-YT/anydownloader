@@ -37,10 +37,10 @@ def test_tiers_follow_live_plans():
 def test_guest_daily_files_and_failed_jobs_are_returned():
     t = voice.tier({}, "1.2.3.4")
     for _ in range(t["daily"]):
-        assert voice.start_file(t) is None
-    assert voice.start_file(t)[0] == "DailyLimit"
+        assert voice.start_file(t)[0] is None
+    assert voice.start_file(t)[0][0] == "DailyLimit"
     voice.refund_file(t)
-    assert voice.start_file(t) is None
+    assert voice.start_file(t)[0] is None
     assert voice.summary(t)["files_today"] == t["daily"]
 
 
@@ -61,14 +61,16 @@ def test_paid_minutes_then_credits():
     assert _credits() == 3
     assert voice.summary(t)["used_minutes"] == 315
     empty = dict(t, credits=0)
-    assert voice.start_file(empty)[0] == "VoiceMinutesUsed"
-    assert voice.start_file(dict(t, credits=3)) is None
+    assert voice.start_file(empty)[0][0] == "VoiceMinutesUsed"
+    assert voice.start_file(dict(t, credits=3)) == (None, True)
 
 
 def test_free_overflow_spends_credits_but_never_below_zero():
     t = voice.tier(_user("free", credits=1))
     for _ in range(t["daily"]):
         voice.start_file(t)
-    assert voice.start_file(t) is None  # allowed: has a credit
-    assert voice.finish_file(t, 25 * 60, "j3") == 1  # would be 3, only 1 left
+    assert voice.start_file(t, use_credits=False)[0][0] == "DailyLimit"  # Captions never spends credits
+    assert voice.start_file(t) == (None, True)  # allowed: has a credit
+    assert voice.finish_file(t, 25 * 60, "j4", overage=False) == 0  # an earlier, free job
+    assert voice.finish_file(t, 25 * 60, "j3", overage=True) == 1  # would be 3, only 1 left
     assert _credits() == 0

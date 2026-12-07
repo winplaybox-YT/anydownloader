@@ -95,23 +95,26 @@ def summary(t):
     return out
 
 
-def start_file(t):
-    """Count a new transcription. Returns None if allowed, else (code, message)."""
+def start_file(t, use_credits=True):
+    """Count a new transcription. Returns (denial, overage): denial is None or (code, message);
+    overage means this file is beyond the allowance and will be paid with credits."""
     if t["unlimited"]:
-        return None
+        return None, False
+    can_pay = use_credits and t["credits"] >= 1
     with _db() as conn:
         if t["paid"]:
             used = _row(conn, t["owner"], _period(t["period"]))["seconds"] / 60
-            if used >= t["included"] and t["credits"] < 1:
+            overage = used >= t["included"]
+            if overage and not can_pay:
                 return ("VoiceMinutesUsed", f"You've used your {t['included'] // 60} voice hours. "
-                        f"Top up credits (1 credit = {MINUTES_PER_CREDIT} min) or upgrade your plan.")
+                        f"Top up credits (1 credit = {MINUTES_PER_CREDIT} min) or upgrade your plan."), True
         else:
-            day = _row(conn, t["owner"], _period("day"))
-            if day["files"] >= t["daily"] and t["credits"] < 1:
+            overage = _row(conn, t["owner"], _period("day"))["files"] >= t["daily"]
+            if overage and not can_pay:
                 return ("DailyLimit", f"The free limit is {t['daily']} transcriptions per day. "
-                        "Upgrade for hours of transcription every month, or come back tomorrow.")
+                        "Upgrade for hours of transcription every month, or come back tomorrow."), True
         _bump(conn, t["owner"], _period("day"), files=1)
-    return None
+    return None, overage
 
 
 def refund_file(t):
@@ -135,8 +138,9 @@ def start_ai(t, action):
     return None
 
 
-def finish_file(t, seconds, job_id):
-    """Record minutes after a successful transcript; anything beyond the allowance spends credits."""
+def finish_file(t, seconds, job_id, overage=False, use_credits=True):
+    """Record minutes after a successful transcript; anything beyond the allowance spends credits.
+    `overage` is what start_file said for this job (free tiers: the file was past the daily count)."""
     if t["unlimited"] or seconds <= 0:
         return 0
     with _db() as conn:
@@ -146,9 +150,8 @@ def finish_file(t, seconds, job_id):
             _bump(conn, t["owner"], period, seconds=seconds)
             extra = max(0.0, used + seconds - t["included"] * 60) - max(0.0, used - t["included"] * 60)
         else:
-            day = _row(conn, t["owner"], _period("day"))
-            extra = seconds if day["files"] > t["daily"] else 0.0
-        cost = math.ceil(extra / 60 / MINUTES_PER_CREDIT) if extra > 0 else 0
+            extra = seconds if overage else 0.0
+        cost = math.ceil(extra / 60 / MINUTES_PER_CREDIT) if extra > 0 and use_credits else 0
         if cost and t["entity"]:
             et, eid = t["entity"]
             if et == "user":
