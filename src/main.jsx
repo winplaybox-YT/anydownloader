@@ -3,8 +3,10 @@ import ReactDOM from 'react-dom/client';
 import App from './App.jsx';
 import './index.css';
 import { startBackendWarmup } from './utils/warmBackend.js';
+import { setupInstallableApp } from './utils/installApp.js';
 
 startBackendWarmup();
+setupInstallableApp();
 
 // Developer Console Security & Self-XSS Warning (Facebook / Discord format)
 if (typeof window !== 'undefined') {

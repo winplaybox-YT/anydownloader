@@ -51,7 +51,7 @@ export default function InstallAppButton() {
       <button type="button" ref={btn} onClick={install}
         className="inline-flex items-center gap-2 rounded-full bg-[var(--primary)] text-[var(--on-primary)] px-4 py-2 text-sm font-bold shadow-sm hover:opacity-90">
         {deferred ? <Download className="w-4 h-4" /> : <Smartphone className="w-4 h-4" />}
-        Install the OVD Voice app
+        Install the OVD app
       </button>
       {help && (
         <div role="dialog" aria-label="How to install" className="mt-3 max-w-md rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 text-sm text-[var(--text)]">
@@ -70,7 +70,7 @@ export default function InstallAppButton() {
               <li>Tap the menu <b>⋮</b>, then <b>Install app</b> (or <b>Add to Home screen</b>).</li>
             </ol>
           )}
-          <p className="mt-2 text-xs text-[var(--text-muted)]">Then share WhatsApp or Telegram voice notes straight to OVD Voice to get the text.</p>
+          <p className="mt-2 text-xs text-[var(--text-muted)]">Then share any video link to OVD to download it, or a voice note to get the text.</p>
         </div>
       )}
     </div>

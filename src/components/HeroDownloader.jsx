@@ -59,7 +59,8 @@ export default function HeroDownloader({
   const hintLabel = detected ? `${PLATFORM_LABEL[detected] || 'Link'} link detected` : null;
 
   useEffect(() => {
-    if (typeof window !== 'undefined' && window.matchMedia('(min-width: 768px)').matches) inputRef.current?.focus();
+    // A #hash link (e.g. /#install-app) targets another element; don't steal its focus.
+    if (typeof window !== 'undefined' && !window.location.hash && window.matchMedia('(min-width: 768px)').matches) inputRef.current?.focus();
   }, []);
 
   async function handlePaste() {
