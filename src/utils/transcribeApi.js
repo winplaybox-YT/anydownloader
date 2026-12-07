@@ -46,10 +46,10 @@ export async function startUpload(file, language, onUpload) {
   });
 }
 
-export async function startLink(url, language, media) {
+export async function startLink(url, language, media, { auto = false } = {}) {
   return jobOf(await json(await fetch(`${BACKEND_BASE}/api/transcribe/jobs`, {
     method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ url, language: language || 'auto', media_url: media?.mediaUrl || undefined, media_token: media?.mediaToken || undefined }),
+    body: JSON.stringify({ url, language: language || 'auto', media_url: media?.mediaUrl || undefined, media_token: media?.mediaToken || undefined, auto: auto || undefined }),
   })));
 }
 
