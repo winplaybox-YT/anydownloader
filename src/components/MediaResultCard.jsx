@@ -102,7 +102,7 @@ export function mp3Target(item, title, platform) {
   const src = audioSource(item);
   if (!src) return null;
   try { if (/\.mp3$/i.test(new URL(src).pathname)) return null; } catch { return null; }
-  const kbps = Number((String(item.label || '').match(/(\d{2,3})\s*kbps/i) || [])[1] || item.bitrate) || 192;
+  const kbps = parseFloat((String(item.label || '').match(/(\d+(?:\.\d+)?)\s*kbps/i) || [])[1] || item.bitrate) || 192;
   const q = [320, 256, 192, 128, 96, 64].find((b) => b <= kbps) || 64;
   return `/api/download_audio?url=${encodeURIComponent(src)}&quality=${q}&title=${encodeURIComponent(title || 'audio')}&platform=${encodeURIComponent(platform || 'media')}`;
 }
