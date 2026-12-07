@@ -101,6 +101,7 @@ services:
       AUTOCLIP_COOKIES_FILE: "${AUTOCLIP_COOKIES_FILE:-}"
       # Voice to Text: larger model for non-English speech (~1 GB RAM per worker); empty = base only.
       TRANSCRIBE_ACCURATE_MODEL: "${TRANSCRIBE_ACCURATE_MODEL-large-v3-turbo}"
+      TRANSCRIBE_ACCURATE_MIN_FREE_MB: "${TRANSCRIBE_ACCURATE_MIN_FREE_MB:-1536}"
     volumes:
       - ./cookies:/app/cookies:ro
       - ovd_data:/data
