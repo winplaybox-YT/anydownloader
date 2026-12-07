@@ -196,7 +196,7 @@ export default function TranscribeTool({ mode = 'record', accept, placeholder })
   useEffect(() => () => { try { recorder.current?.stop(); speech.current?.stop(); } catch { /* unmount */ } }, []);
 
   const doAi = async (action) => {
-    if (action === 'translate' && quota && !paid) {
+    if (action === 'translate' && !paid) {
       setAi((a) => ({ ...a, translate: { label: 'Translation', text: 'Translation is part of the paid plans.', error: true, upgrade: true } }));
       return;
     }
@@ -322,7 +322,7 @@ export default function TranscribeTool({ mode = 'record', accept, placeholder })
           <div className="mt-4 flex flex-wrap gap-2">
             <CopyBtn text={view === 'text' ? text : toTimestamped(segs)} />
             <Btn icon={FileText} onClick={() => download(`${name}.txt`, text)}>TXT</Btn>
-            {quota && !paid
+            {!paid
               ? <Link to="/pricing" title="Word export is in paid plans" className="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-xl text-sm font-semibold border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)]"><Lock className="w-4 h-4" />Word</Link>
               : <Btn icon={FileType2} onClick={() => download(`${name}.docx`, toDocx(result.title, paragraphs))}>Word</Btn>}
             <Btn icon={Captions} onClick={() => download(`${name}.srt`, toSrt(segs))} disabled={!segs.length}>SRT</Btn>
@@ -339,7 +339,7 @@ export default function TranscribeTool({ mode = 'record', accept, placeholder })
                   className="h-10 rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] px-2 text-sm">
                   {TRANSLATE_LANGUAGES.map((l) => <option key={l}>{l}</option>)}
                 </select>
-                <Btn icon={aiBusy === 'translate' ? Loader2 : quota && !paid ? Lock : Languages} disabled={!!aiBusy || !text} onClick={() => doAi('translate')}>Translate</Btn>
+                <Btn icon={aiBusy === 'translate' ? Loader2 : !paid ? Lock : Languages} disabled={!!aiBusy || !text} onClick={() => doAi('translate')}>Translate</Btn>
               </span>
             </div>
             {Object.entries(ai).map(([id, out]) => (
