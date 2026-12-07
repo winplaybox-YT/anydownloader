@@ -1,23 +1,78 @@
 {
-  "name": "OVD Voice - Voice to Text with AI",
-  "short_name": "OVD Voice",
-  "description": "Record and transcribe speech to text, then summarize or translate it in one click.",
+  "name": "OVD - Video Downloader, Voice to Text & AI Editor",
+  "short_name": "OVD",
+  "description": "Download videos and photos from any link, turn speech into text with AI, edit videos and manage your credits.",
   "id": "/voice-to-text",
-  "start_url": "/voice-to-text?source=pwa",
+  "start_url": "/?source=pwa",
   "scope": "/",
   "display": "standalone",
   "background_color": "#0A0A0A",
   "theme_color": "#0A0A0A",
-  "categories": ["productivity", "utilities", "education"],
+  "categories": [
+    "utilities",
+    "productivity",
+    "photo",
+    "entertainment"
+  ],
   "icons": [
-    { "src": "/voice-icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "/voice-icon-512.png", "sizes": "512x512", "type": "image/png" },
-    { "src": "/voice-icon-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    {
+      "src": "/ovd-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/ovd-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "/ovd-icon-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
   ],
   "shortcuts": [
-    { "name": "Record", "url": "/voice-to-text", "icons": [{ "src": "/voice-icon-192.png", "sizes": "192x192" }] },
-    { "name": "Upload a file", "url": "/audio-to-text", "icons": [{ "src": "/voice-icon-192.png", "sizes": "192x192" }] },
-    { "name": "Paste a link", "url": "/instagram-reel-to-text", "icons": [{ "src": "/voice-icon-192.png", "sizes": "192x192" }] }
+    {
+      "name": "Download a video",
+      "url": "/?source=pwa-shortcut",
+      "icons": [
+        {
+          "src": "/ovd-icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "Voice to Text",
+      "url": "/voice-to-text",
+      "icons": [
+        {
+          "src": "/voice-icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "AI Video Editor",
+      "url": "/ai-video-editor",
+      "icons": [
+        {
+          "src": "/ovd-icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "Dashboard",
+      "url": "/dashboard",
+      "icons": [
+        {
+          "src": "/ovd-icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    }
   ],
   "share_target": {
     "action": "/voice-share",
@@ -27,7 +82,21 @@
       "title": "title",
       "text": "text",
       "url": "url",
-      "files": [{ "name": "file", "accept": ["audio/*", "video/*", ".opus", ".ogg", ".oga", ".m4a", ".mp3", ".amr"] }]
+      "files": [
+        {
+          "name": "file",
+          "accept": [
+            "audio/*",
+            "video/*",
+            ".opus",
+            ".ogg",
+            ".oga",
+            ".m4a",
+            ".mp3",
+            ".amr"
+          ]
+        }
+      ]
     }
   }
 }

@@ -47,7 +47,7 @@ if (fs.existsSync(distHtml)) {
 }
 
 // 3. Ensure favicon.svg, robots.txt, and sitemap.xml in root
-const filesToSync = ['favicon.ico', 'favicon.svg', 'robots.txt', 'sitemap.xml', 'logo.svg', 'logo.png', 'og-image.png', 'apple-touch-icon.png', 'favicon-32x32.png', 'ovd-extension.zip', 'voice.webmanifest', 'voice-sw.js', 'voice-icon-192.png', 'voice-icon-512.png', 'voice-icon-maskable.png'];
+const filesToSync = ['favicon.ico', 'favicon.svg', 'robots.txt', 'sitemap.xml', 'logo.svg', 'logo.png', 'og-image.png', 'apple-touch-icon.png', 'favicon-32x32.png', 'ovd-extension.zip', 'voice.webmanifest', 'voice-sw.js', 'voice-icon-192.png', 'voice-icon-512.png', 'voice-icon-maskable.png', 'ovd-icon-192.png', 'ovd-icon-512.png', 'ovd-icon-maskable.png'];
 for (const fname of filesToSync) {
   const src = path.join(root, 'public', fname);
   if (fs.existsSync(src)) {

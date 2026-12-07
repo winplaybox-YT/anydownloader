@@ -2,6 +2,7 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { AudioLines, ArrowRight, LayoutDashboard } from 'lucide-react';
 import DownloaderPage from './DownloaderPage.jsx';
+import InstallAppButton from '../components/InstallAppButton.jsx';
 
 export default function HomePage() {
   return (
@@ -23,6 +24,7 @@ export default function HomePage() {
           <ArrowRight className="w-4 h-4 shrink-0 ml-auto sm:ml-0" />
         </Link>
       </div>
+      <div className="mx-auto max-w-4xl px-4 pt-3 sm:px-6 flex justify-center"><InstallAppButton /></div>
       <DownloaderPage
         title="Save any video or photo from a link"
         subtitle="Paste a link from YouTube, Instagram, TikTok, Facebook, X and more. Pick a quality and download. Free, with no sign-up."

@@ -1,4 +1,4 @@
-// OVD Voice service worker. It only touches OVD Voice pages and the share target;
+// OVD app service worker. It only touches OVD Voice pages and the share target;
 // every other request (downloader pages, assets, API) goes straight to the network untouched.
 const SHELL = 'ovd-voice-shell-v1';
 const VOICE = /^\/(voice-to-text|speech-to-text|mp3-to-text|video-to-text|audio-to-text|m4a-to-text|audio-to-word|meeting-transcription|voice-memo-to-text|teams-meeting-transcript|lecture-transcription|youtube-to-text|instagram-reel-to-text|instagram-video-transcript|translate-voice-message|whatsapp-voice-to-text|telegram-voice-to-text)\/?$/;
@@ -14,7 +14,8 @@ async function share(request) {
   const url = (text.match(/https?:\/\/\S+/) || [''])[0];
   if (file && typeof file !== 'string') await cache.put('/__share/file', new Response(file, { headers: { 'Content-Type': file.type || 'application/octet-stream' } }));
   await cache.put('/__share/meta', new Response(JSON.stringify({ name: file && file.name, url })));
-  return Response.redirect(file && typeof file !== 'string' ? '/audio-to-text?shared=1' : '/voice-to-text?shared=1', 303);
+  if (file && typeof file !== 'string') return Response.redirect('/audio-to-text?shared=1', 303);
+  return Response.redirect(url ? `/?url=${encodeURIComponent(url)}` : '/voice-to-text?shared=1', 303); // links open in the downloader
 }
 
 async function page(request) {

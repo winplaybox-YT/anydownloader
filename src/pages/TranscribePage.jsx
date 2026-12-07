@@ -12,25 +12,7 @@ const DEFAULT_STEPS = {
   link: [['Copy the link', 'Open the video, tap Share and copy the link.'], ['Paste it here', 'Paste the link in the box above and tap Transcribe.'], ['Get the text', 'Copy the transcript or summarize it with AI.']],
 };
 
-function headTag(sel, make) {
-  let el = document.head.querySelector(sel);
-  if (!el) { el = make(); el.dataset.ovdVoice = '1'; document.head.appendChild(el); }
-  return el;
-}
-
-/** PWA bits are added only on OVD Voice pages so the downloader pages stay exactly as they are. */
-function useVoiceApp() {
-  useEffect(() => {
-    headTag('link[rel="manifest"]', () => Object.assign(document.createElement('link'), { rel: 'manifest', href: '/voice.webmanifest' }));
-    headTag('meta[name="apple-mobile-web-app-capable"]', () => Object.assign(document.createElement('meta'), { name: 'apple-mobile-web-app-capable', content: 'yes' }));
-    headTag('meta[name="apple-mobile-web-app-title"]', () => Object.assign(document.createElement('meta'), { name: 'apple-mobile-web-app-title', content: 'OVD Voice' }));
-    if ('serviceWorker' in navigator && window.location.protocol === 'https:') navigator.serviceWorker.register('/voice-sw.js').catch(() => {});
-    return () => document.head.querySelectorAll('[data-ovd-voice]').forEach((el) => el.remove());
-  }, []);
-}
-
 export default function TranscribePage({ tool }) {
-  useVoiceApp();
   const steps = tool.steps || DEFAULT_STEPS[tool.mode];
   useEffect(() => {
     const el = document.getElementById('ld-voice') || Object.assign(document.createElement('script'), { id: 'ld-voice', type: 'application/ld+json' });

@@ -545,12 +545,12 @@ export default function Header() {
                     </li>
                     <li>
                       <Link
-                        to="/voice-to-text#install-app"
+                        to="/#install-app"
                         onClick={() => setDrawer(false)}
                         className="flex items-center gap-2.5 px-3 h-11 rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] text-xs font-bold"
                       >
                         <Smartphone className="w-4 h-4" />
-                        <span>Get the OVD Voice app</span>
+                        <span>Get the OVD app</span>
                       </Link>
                     </li>
                     {TOOLS.filter(t => t.to !== '/ai-video-editor').map(({ label, to, icon: Icon }) => (
