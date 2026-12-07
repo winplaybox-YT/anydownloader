@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { Download, Share, Smartphone, X } from 'lucide-react';
 
@@ -19,7 +19,8 @@ export default function InstallAppButton() {
   const [, rerender] = useState(0);
   const [help, setHelp] = useState(false);
   const [installed, setInstalled] = useState(standalone());
-  const { hash } = useLocation();
+  const { hash, key } = useLocation();
+  const btn = useRef(null);
 
   useEffect(() => {
     const fn = () => { rerender((n) => n + 1); if (!deferred && standalone()) setInstalled(true); };
@@ -30,8 +31,9 @@ export default function InstallAppButton() {
   useEffect(() => {
     if (hash !== '#install-app') return;
     setHelp(!deferred);
-    document.getElementById('install-app')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  }, [hash]);
+    btn.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    btn.current?.focus({ preventScroll: true });
+  }, [hash, key]);
 
   if (installed) return null;
 
@@ -46,7 +48,7 @@ export default function InstallAppButton() {
 
   return (
     <div id="install-app" className="scroll-mt-24">
-      <button type="button" onClick={install}
+      <button type="button" ref={btn} onClick={install}
         className="inline-flex items-center gap-2 rounded-full bg-[var(--primary)] text-[var(--on-primary)] px-4 py-2 text-sm font-bold shadow-sm hover:opacity-90">
         {deferred ? <Download className="w-4 h-4" /> : <Smartphone className="w-4 h-4" />}
         Install the OVD Voice app
