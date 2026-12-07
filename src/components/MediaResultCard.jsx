@@ -84,6 +84,29 @@ function processedTarget(item) {
   return t && /^\/api\/download_(video|audio)\?/.test(t) ? t : null;
 }
 
+/** Raw stream behind an audio item: its own URL, or the one its download token is signed for (unwrapping /api/stream). */
+function audioSource(item) {
+  let u = isHttp(item.url) ? item.url : (isHttp(item.streamUrl) ? item.streamUrl : decodeTokenTarget(item.token));
+  if (typeof u === 'string' && u.startsWith('/api/stream?')) u = new URLSearchParams(u.slice(u.indexOf('?') + 1)).get('url');
+  return isHttp(u) ? u : null;
+}
+
+/** "Original Stream (M4A)" options keep the original file; every other audio option is saved as a real MP3. */
+function keepsOriginalAudio(item) { return /\(m4a\)|original stream/i.test(item.label || ''); }
+
+export function audioSaveExt(item) { return keepsOriginalAudio(item) ? String(item.ext || 'm4a').toLowerCase() : 'mp3'; }
+
+/** Server-side MP3 conversion for audio options whose stream is really a video or M4A file. */
+export function mp3Target(item, title, platform) {
+  if (processedTarget(item) || keepsOriginalAudio(item)) return null;
+  const src = audioSource(item);
+  if (!src) return null;
+  try { if (/\.mp3$/i.test(new URL(src).pathname)) return null; } catch { return null; }
+  const kbps = Number((String(item.label || '').match(/(\d{2,3})\s*kbps/i) || [])[1] || item.bitrate) || 192;
+  const q = [320, 256, 192, 128, 96, 64].find((b) => b <= kbps) || 64;
+  return `/api/download_audio?url=${encodeURIComponent(src)}&quality=${q}&title=${encodeURIComponent(title || 'audio')}&platform=${encodeURIComponent(platform || 'media')}`;
+}
+
 function safeName(s) { return String(s || 'ovd').replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 80) || 'ovd'; }
 
 /**
@@ -274,9 +297,10 @@ export default function MediaResultCard({ data, onReset, onRetry, innerRef }) {
 
   const startDownload = useCallback((item, key) => {
     if (!item || busy) return;
-    const ext = item.ext || (item.kind === 'audio' ? 'mp3' : item.kind === 'image' ? 'jpg' : 'mp4');
+    const toMp3 = item.kind === 'audio' ? mp3Target(item, title, platform) : null;
+    const ext = toMp3 ? 'mp3' : (item.ext || (item.kind === 'audio' ? 'mp3' : item.kind === 'image' ? 'jpg' : 'mp4'));
     const name = buildDownloadFilename({ title, platform, label: item.label, ext });
-    const target = processedTarget(item);
+    const target = processedTarget(item) || toMp3;
     if (target) { runProcessed(item, key, name, target); return; }
 
     // Direct CDN stream: the browser saves it natively (no memory use). Brief spinner as feedback.
@@ -636,9 +660,9 @@ export default function MediaResultCard({ data, onReset, onRetry, innerRef }) {
                   <span className="w-11 h-11 rounded-xl bg-[var(--bg-alt)] grid place-items-center shrink-0"><Music className="w-5 h-5" /></span>
                   <div className="min-w-0 flex-1">
                     <p className="font-bold text-[var(--text)] truncate">{cleanLabel(a.label, `Audio ${i + 1}`)}</p>
-                    <p className="text-sm text-[var(--text-muted)]">{String(a.ext || 'mp3').toUpperCase()}{a.bitrate ? ` · ${a.bitrate} kbps` : ''}{formatBytes(a.filesize) ? ` · ${formatBytes(a.filesize)}` : ''}</p>
+                    <p className="text-sm text-[var(--text-muted)]">{audioSaveExt(a).toUpperCase()}{a.bitrate ? ` · ${a.bitrate} kbps` : ''}{formatBytes(a.filesize) ? ` · ${formatBytes(a.filesize)}` : ''}</p>
                   </div>
-                  {renderDownloadButton({ item: { ...a, kind: 'audio' }, id: `a${i}`, label: 'Save MP3', primary: i === 0 })}
+                  {renderDownloadButton({ item: { ...a, kind: 'audio' }, id: `a${i}`, label: `Save ${audioSaveExt(a).toUpperCase()}`, primary: i === 0 })}
                 </li>
               ))}
             </ul>

@@ -2470,14 +2470,15 @@ async def download_audio_handler(request):
     source_url = request.query_params.get("url")
     quality = request.query_params.get("quality", "192")
     title = request.query_params.get("title") or "audio"
-    
+    platform = request.query_params.get("platform") or "youtube"
+
     if not source_url:
         return error_response(ErrorCode.URL_MISSING, "Missing audio link.")
     if not await asyncio.to_thread(_is_public_http_url, source_url):
         return error_response(ErrorCode.URL_INVALID, "That link can't be downloaded.")
     
     clean_title = summarize_title(title)
-    safe_filename = make_download_filename(title, "youtube", f"{quality}kbps_Audio_MP3", "mp3")
+    safe_filename = make_download_filename(title, platform, f"{quality}kbps_Audio_MP3", "mp3")
     if _is_youtube_url(source_url) and _yt_guard.retry_after() > 0:
         worker_res_url = await _download_via_worker(source_url, "audio", quality=quality)
         if worker_res_url:
@@ -2951,11 +2952,13 @@ def map_legacy_to_normalized(legacy_data: Dict[str, Any], platform_id: str, url:
         m_br = re.search(r"(\d{2,3})\s*kbps", af.get("quality") or "")
         if m_br:
             br = int(m_br.group(1))
-        fn = f"{platform_id}_audio_{idx+1}.mp3"
+        fmt = str(af.get("format") or "mp3").lower()
+        ext = "mp3" if fmt == "mp3" else ("m4a" if fmt in ("m4a", "mp4") else fmt)
+        fn = f"{platform_id}_audio_{idx+1}.{ext}"
         audios.append(AudioVariant(
             label=af.get("quality") or "MP3 Audio",
             token=sign_download_token(af.get("stream_url") or af.get("url"), fn),
-            ext="mp3",
+            ext=ext,
             bitrate=br
         ).to_dict())
 
