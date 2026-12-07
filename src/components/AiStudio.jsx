@@ -25,6 +25,14 @@ function saveText(content, filename, type, onToast) {
 const slug = (s, fb) => String(s || fb).slice(0, 30).replace(/[^a-zA-Z0-9_-]/g, '_');
 
 const speechCache = new Map();
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// The AI provider rate-limits bursts, so extras run one at a time with a short backoff.
+async function aiWithRetry(text, action, waits = [3000, 8000]) {
+  for (let i = 0; ; i++) {
+    try { return await runAi(text, action); } catch (e) { if (i >= waits.length) throw e; await sleep(waits[i]); }
+  }
+}
+const EXTRAS = [['summary', 'summary'], ['social', 'caption']];
 const VOICE_MAX = 1500; // /api/ai/voice reads at most this many characters
 
 export default function AiStudio({ data, title, caption, platform, audios, onDownload, onToast }) {
@@ -70,8 +78,11 @@ export default function AiStudio({ data, title, caption, platform, audios, onDow
       };
       setAi({ is_real_speech: true, transcript: res.text, srt: toSrt(segs), vtt: toVtt(segs), caption: '', hashtags: '', hooks: [], language: res.language, words: res.words });
       setLoading(false);
-      runAi(res.text, 'summary').then((t) => patch({ summary: t })).catch(() => {});
-      runAi(res.text, 'social').then((t) => patch({ caption: t })).catch(() => {});
+      (async () => {
+        for (const [action, key] of EXTRAS) {
+          try { patch({ [key]: await aiWithRetry(res.text, action) }); } catch { patch({ [`${key}Failed`]: true }); }
+        }
+      })();
       return;
     } catch (e) {
       if (e?.name === 'AbortError') return;
@@ -84,6 +95,18 @@ export default function AiStudio({ data, title, caption, platform, audios, onDow
     } finally { if (!ctrl.signal.aborted) setLoading(false); }
   }
 
+
+  async function retryExtra(action, key) {
+    const text = ai?.transcript;
+    if (!text) return;
+    // Also write the cache: the tab may be closed before the retry finishes.
+    const put = (p) => {
+      setAi((a) => a && { ...a, ...p });
+      if (speechCache.has(src)) speechCache.set(src, { ...speechCache.get(src), ...p });
+    };
+    put({ [`${key}Failed`]: false });
+    try { put({ [key]: await aiWithRetry(text, action) }); } catch { put({ [`${key}Failed`]: true }); }
+  }
 
   useEffect(() => { load(false); return () => abortRef.current?.abort(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -148,9 +171,9 @@ export default function AiStudio({ data, title, caption, platform, audios, onDow
             <button type="button" className={action} onClick={() => saveText(ai.transcript, `${slug(title, 'transcript')}_transcript.txt`, 'text/plain', onToast)}>
               <FileText className="w-5 h-5 text-[var(--accent)]" /><span><b className="block text-sm">Transcript (.txt)</b><span className="text-xs text-[var(--text-muted)]">Full text of what is said</span></span>
             </button>
-            <button type="button" className={action} disabled={!ai.caption} onClick={() => copy([ai.caption, ai.hashtags].filter(Boolean).join('\n\n'), 'post')}>
+            <button type="button" className={action} disabled={!ai.caption && !ai.captionFailed} onClick={() => (ai.caption ? copy([ai.caption, ai.hashtags].filter(Boolean).join('\n\n'), 'post') : retryExtra('social', 'caption'))}>
               {copied === 'post' ? <Check className="w-5 h-5 text-[var(--positive)]" /> : <Copy className="w-5 h-5 text-[var(--accent)]" />}
-              <span><b className="block text-sm">{copied === 'post' ? 'Copied' : ai.caption ? 'Copy caption and hashtags' : 'Writing caption...'}</b><span className="text-xs text-[var(--text-muted)]">Ready to paste in a post</span></span>
+              <span><b className="block text-sm">{copied === 'post' ? 'Copied' : ai.caption ? 'Copy caption and hashtags' : ai.captionFailed ? 'Caption not ready - tap to retry' : 'Writing caption...'}</b><span className="text-xs text-[var(--text-muted)]">Ready to paste in a post</span></span>
             </button>
             {audios[0] && (
               <button type="button" className={action} onClick={() => onDownload({ ...audios[0], kind: 'audio' }, 'ai_audio')}>
@@ -164,7 +187,9 @@ export default function AiStudio({ data, title, caption, platform, audios, onDow
               <h3 className="text-sm font-bold flex items-center gap-1.5"><Sparkles className="w-4 h-4 text-[var(--accent)]" />Summary</h3>
               {ai.summary
                 ? <p className="text-sm leading-relaxed whitespace-pre-line select-text">{ai.summary}</p>
-                : <div className="ovd-skeleton h-16 rounded-xl" aria-label="Writing summary" />}
+                : ai.summaryFailed
+                  ? <button type="button" onClick={() => retryExtra('summary', 'summary')} className="text-sm font-semibold text-[var(--accent)] flex items-center gap-1.5"><RotateCw className="w-4 h-4" />AI is busy - tap to write the summary again</button>
+                  : <div className="ovd-skeleton h-16 rounded-xl" aria-label="Writing summary" />}
             </div>
           )}
 
