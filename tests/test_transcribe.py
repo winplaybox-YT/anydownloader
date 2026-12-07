@@ -195,3 +195,27 @@ def test_hls_playlist_media_falls_back_to_ytdlp(client, monkeypatch):
                                               "media_url": "https://scontent.cdninstagram.com/v/x.m3u8"})
     assert r.status_code == 201, r.text
     assert _poll(c, r.json()["job"]["id"], r.json()["token"])["status"] == "done"
+
+
+def test_html_page_media_falls_back_to_ytdlp(client, monkeypatch):
+    c, _ = client
+
+    def page(url, workdir):
+        path = os.path.join(workdir, "source.media")
+        with open(path, "wb") as f:
+            f.write(b"\n<!DOCTYPE html><html><head><title>YouTube</title></head></html>")
+        return path
+
+    def ytdlp(url, workdir, progress):
+        assert not os.path.exists(os.path.join(workdir, "source.media"))
+        path = os.path.join(workdir, "dl.wav")
+        with open(path, "wb") as f:
+            f.write(_wav_bytes())
+        return {"path": path, "title": "video"}
+
+    monkeypatch.setattr(tr, "_download_media_url", page)
+    monkeypatch.setattr(tr, "_download_link", ytdlp)
+    r = c.post("/api/transcribe/jobs", json={"url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+                                              "media_url": "https://www.youtube.com/watch?v=jNQXAC9IVRw"})
+    assert r.status_code == 201, r.text
+    assert _poll(c, r.json()["job"]["id"], r.json()["token"])["status"] == "done"

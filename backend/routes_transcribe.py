@@ -332,8 +332,10 @@ def _run(job_id: str) -> None:
                 try:
                     src = _download_media_url(job["media_url"], workdir)
                     with open(src, "rb") as f:
-                        if f.read(7) == b"#EXTM3U":  # HLS playlist, not a media file: let yt-dlp fetch the segments
-                            src = None
+                        head = f.read(512).lstrip().lower()
+                    # HLS playlist or a web page, not a media file: let yt-dlp fetch the real audio
+                    if head.startswith((b"#extm3u", b"<!doctype html", b"<html")):
+                        src = None
                 except UserError:
                     src = None
                 if not src:  # don't let yt-dlp's file lookup pick up a rejected/partial resolver download
