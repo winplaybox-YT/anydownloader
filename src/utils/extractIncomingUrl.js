@@ -18,7 +18,8 @@ export function extractIncomingUrl(locationObj) {
     if (!raw || typeof raw !== 'string') return '';
     let decoded = raw.trim();
     try {
-      decoded = decodeURIComponent(decoded);
+      // A value that is already a plain URL (e.g. ?url= after URLSearchParams decoding) keeps its own %-escapes.
+      if (!/^https?:\/\//i.test(decoded)) decoded = decodeURIComponent(decoded);
     } catch (e) {
       // ignore malformed uri decode
     }
