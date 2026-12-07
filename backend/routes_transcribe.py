@@ -227,6 +227,9 @@ def _download_link(url: str, workdir: str, progress: Callable[[float], None], li
 
     tmpl = os.path.join(workdir, "source.%(ext)s")
     opts = media._ydl_opts(tmpl)
+    youtube = _is_youtube(url)
+    if youtube:  # same clients, JS runtime, cookies and proxy as the homepage downloader
+        opts.update(_main()._yo.robust_opts("download"))
     opts.pop("merge_output_format", None)
     opts["format"] = "ba/b[height<=480]/b"
     opts["max_filesize"] = MAX_UPLOAD_MB * 1024 * 1024
@@ -254,7 +257,10 @@ def _download_link(url: str, workdir: str, progress: Callable[[float], None], li
     except UserError:
         raise
     except Exception as e:
-        raise UserError(media._friendly_ydl_error(e).replace("Upload the video file instead.", "Download it and upload the file instead."))
+        rescued = _youtube_rescue(url, workdir) if youtube else ""
+        if not rescued:
+            raise UserError(media._friendly_ydl_error(e).replace("Upload the video file instead.", "Download it and upload the file instead."))
+        return {"path": rescued, "title": "", "duration": 0}
     if not path or not os.path.exists(path):
         cands = [os.path.join(workdir, n) for n in os.listdir(workdir) if n.startswith("source.")]
         path = max(cands, key=os.path.getsize) if cands else ""
@@ -273,6 +279,60 @@ def _media_from_token(token: Any) -> str:
         from utils.security import verify_download_token  # type: ignore
     data = verify_download_token(token) or {}
     return str(data.get("variant_url") or "")
+
+
+def _main():
+    try:
+        from backend import main
+    except (ModuleNotFoundError, ImportError):  # pragma: no cover
+        import main  # type: ignore
+    return main
+
+
+def _is_youtube(url: str) -> bool:
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    return host in ("youtu.be", "youtube.com") or host.endswith(".youtube.com")
+
+
+def _youtube_rescue(url: str, workdir: str) -> str:
+    """When yt-dlp is bot-checked, use the homepage downloader's fallbacks: pytubefix, then the PC worker."""
+    m = _main()
+    cap = MAX_UPLOAD_MB * 1024 * 1024
+    try:
+        path = m._yt_fb().download_audio(url, "128", workdir)
+        if os.path.getsize(path) > cap:
+            os.remove(path)
+            raise UserError(f"That file is larger than {MAX_UPLOAD_MB} MB.")
+        return path
+    except UserError:
+        raise
+    except Exception as e:
+        log.info("transcribe: pytubefix failed for %s: %s", url, str(e)[:160])
+    try:
+        worker_url = asyncio.run(m._download_via_worker(url, "audio", quality="128"))
+    except Exception:
+        worker_url = None
+    if not worker_url:
+        return ""
+    import httpx
+
+    dest, size = os.path.join(workdir, "source.worker"), 0
+    try:  # the worker URL was already checked by _download_via_worker (configured host, public DNS)
+        with httpx.Client(timeout=180, follow_redirects=False) as c, c.stream("GET", worker_url) as r:
+            if r.status_code != 200:
+                return ""
+            with open(dest, "wb") as f:
+                for chunk in r.iter_bytes(1 << 16):
+                    size += len(chunk)
+                    if size > cap:
+                        raise UserError(f"That file is larger than {MAX_UPLOAD_MB} MB.")
+                    f.write(chunk)
+    except UserError:
+        raise
+    except Exception as e:
+        log.info("transcribe: worker download failed for %s: %s", url, str(e)[:160])
+        return ""
+    return dest
 
 
 def _download_media_url(media_url: str, workdir: str) -> str:
