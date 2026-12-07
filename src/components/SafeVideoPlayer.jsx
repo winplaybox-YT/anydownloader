@@ -70,6 +70,16 @@ export default function SafeVideoPlayer({
     clearControlsTimer();
     if (!videoRef.current || videoRef.current.paused) return;
     controlsTimerRef.current = window.setTimeout(() => {
+      let keyboardFocusedControl = false;
+      try {
+        const activeElement = document.activeElement;
+        keyboardFocusedControl = wrapperRef.current?.contains(activeElement)
+          && activeElement.matches(':focus-visible');
+      } catch {}
+      if (keyboardFocusedControl) {
+        showControls();
+        return;
+      }
       if (videoRef.current && !videoRef.current.paused) setControlsVisible(false);
       controlsTimerRef.current = null;
     }, 2500);
@@ -119,6 +129,8 @@ export default function SafeVideoPlayer({
     setMuted(nextMuted);
   }
 
+  const controlChildrenClass = !playing || controlsVisible ? 'pointer-events-auto' : 'pointer-events-none';
+
   return (
     <div
       ref={wrapperRef}
@@ -128,6 +140,7 @@ export default function SafeVideoPlayer({
       onPointerDown={showControls}
       onTouchStart={showControls}
       onKeyDown={showControls}
+      onFocusCapture={showControls}
     >
       <video
         ref={videoRef}
@@ -162,12 +175,12 @@ export default function SafeVideoPlayer({
         </div>
       )}
       <div
-        className={`absolute inset-x-0 bottom-0 flex flex-col gap-1.5 bg-gradient-to-t from-black/90 via-black/65 to-transparent px-2 pb-2 pt-7 text-white transition-opacity duration-300 sm:gap-2 sm:px-3 sm:pb-3 ${!playing || controlsVisible ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
-        onClick={(event) => event.stopPropagation()}
+        className={`pointer-events-none absolute inset-x-0 bottom-0 flex flex-col gap-1.5 bg-gradient-to-t from-black/90 via-black/65 to-transparent px-2 pb-2 pt-4 text-white transition-opacity duration-300 sm:gap-2 sm:px-3 sm:pb-3 ${!playing || controlsVisible ? 'opacity-100' : 'opacity-0'}`}
       >
         <input
           type="range"
           aria-label="Seek video"
+          onClick={(event) => event.stopPropagation()}
           min="0"
           max={duration || 0}
           step="0.1"
@@ -177,9 +190,12 @@ export default function SafeVideoPlayer({
             if (videoRef.current) videoRef.current.currentTime = nextTime;
             setCurrentTime(nextTime);
           }}
-          className="w-full min-w-0 accent-white"
+          className={`w-full min-w-0 accent-white ${controlChildrenClass}`}
         />
-        <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+        <div
+          className={`flex min-w-0 items-center gap-1.5 sm:gap-2 ${controlChildrenClass}`}
+          onClick={(event) => event.stopPropagation()}
+        >
           <button
             type="button"
             aria-label={playing ? 'Pause video' : 'Play video'}
