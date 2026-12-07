@@ -430,6 +430,7 @@ export default function VideoEditorPage() {
                 <SafeVideoPlayer
                   src={fileUrl}
                   onLoadedMetadata={onMeta}
+                  compact
                   className="w-full sm:w-48 max-h-80 rounded-lg bg-black"
                   videoClassName="max-h-80 rounded-lg"
                 />
