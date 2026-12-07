@@ -47,12 +47,14 @@ try:
     from backend.utils.url_normalizer import normalize_url
     from backend.utils.security import verify_download_token, sign_download_token, is_safe_cdn_host, verify_public_dns_resolution
     from backend.utils.title import summarize_title, make_download_filename, safe_content_disposition
+    from backend.utils.media_dims import real_dims, quality_label
     from backend.extractors.registry import registry
 except (ModuleNotFoundError, ImportError):
     from utils.errors import AppError, ErrorCode, error_response
     from utils.url_normalizer import normalize_url
     from utils.security import verify_download_token, is_safe_cdn_host, verify_public_dns_resolution
     from utils.title import summarize_title, make_download_filename, safe_content_disposition
+    from utils.media_dims import real_dims, quality_label
     from extractors.registry import registry
 import html
 import hashlib
@@ -665,24 +667,30 @@ def extract_instagram_core(url: str, feature: Optional[str] = None):
             # Genuine video versions
             v_vers = media_dict.get('video_versions', [])
             if v_vers:
-                for idx, v in enumerate(v_vers):
+                seen_urls = set()
+                sized = []
+                for v in v_vers:
                     v_url = v.get('url')
-                    if v_url:
-                        w = v.get('width', 1080)
-                        h = v.get('height', 1920)
-                        v_filename = f"{uploader or 'instagram'}_{post_id}_{h}p.mp4"
-                        video_versions.append({
-                            "id": f"ig-vid-{idx+1}",
-                            "quality": f"{h}p HD – With Audio (MP4)" if idx == 0 else f"{h}p (MP4)",
-                            "height": h,
-                            "width": w,
-                            "ext": "mp4",
-                            "has_audio": True,
-                            "url": v_url,
-                            "stream_url": f"/api/stream?url={urllib.parse.quote(v_url)}&filename={urllib.parse.quote(v_filename)}",
-                            "download_name": v_filename,
-                            "is_best": idx == 0
-                        })
+                    if v_url and v_url not in seen_urls:
+                        seen_urls.add(v_url)
+                        w, h = real_dims(v_url, v.get('width') or 1080, v.get('height') or 1920)
+                        sized.append((v_url, w, h))
+                sized.sort(key=lambda x: x[1] * x[2], reverse=True)
+                for idx, (v_url, w, h) in enumerate(sized):
+                    label = quality_label(w, h)
+                    v_filename = f"{uploader or 'instagram'}_{post_id}_{label}.mp4"
+                    video_versions.append({
+                        "id": f"ig-vid-{idx+1}",
+                        "quality": f"{label}{' HD' if min(w, h) >= 720 else ''} – With Audio (MP4)" if idx == 0 else f"{label} (MP4)",
+                        "height": h,
+                        "width": w,
+                        "ext": "mp4",
+                        "has_audio": True,
+                        "url": v_url,
+                        "stream_url": f"/api/stream?url={urllib.parse.quote(v_url)}&filename={urllib.parse.quote(v_filename)}",
+                        "download_name": v_filename,
+                        "is_best": idx == 0
+                    })
             
             # Primary image
             disp_uri = media_dict.get('display_uri')
