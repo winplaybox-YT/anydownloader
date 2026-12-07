@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import os
 import threading
+import wave
 from typing import Any, Dict, List, Optional
 
 log = logging.getLogger("video_editor.transcribe")
@@ -19,6 +20,21 @@ log = logging.getLogger("video_editor.transcribe")
 _MODEL_SIZE = os.environ.get("EDITOR_WHISPER_MODEL", "base")
 _model = None
 _lock = threading.Lock()
+
+
+def load_wav16k(path: str) -> Any:
+    """16 kHz mono s16le WAV -> float32 samples, so faster-whisper never decodes with PyAV
+    (faster-whisper <1.2 passes `metadata_errors`, which newer PyAV rejects). Other files pass through."""
+    try:
+        import numpy as np
+
+        with wave.open(path, "rb") as w:
+            if w.getframerate() != 16000 or w.getnchannels() != 1 or w.getsampwidth() != 2:
+                return path
+            frames = w.readframes(w.getnframes())
+        return np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
+    except (OSError, EOFError, wave.Error, ImportError):
+        return path
 
 
 def available() -> bool:
@@ -51,7 +67,7 @@ def transcribe(wav16k_path: str, language: Optional[str] = None) -> Dict[str, An
     try:
         model = _get_model()
         with _lock:
-            segs, info = model.transcribe(wav16k_path, language=wl, word_timestamps=True, vad_filter=True,
+            segs, info = model.transcribe(load_wav16k(wav16k_path), language=wl, word_timestamps=True, vad_filter=True,
                                           beam_size=1, condition_on_previous_text=False)
             words: List[Dict[str, Any]] = []
             texts: List[str] = []
