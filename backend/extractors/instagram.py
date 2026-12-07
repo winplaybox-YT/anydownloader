@@ -15,6 +15,10 @@ except (ModuleNotFoundError, ImportError):
     except (ModuleNotFoundError, ImportError):
         from ..utils.errors import AppError, ErrorCode
 try:
+    from backend.utils.media_dims import real_dims, quality_label
+except (ModuleNotFoundError, ImportError):
+    from utils.media_dims import real_dims, quality_label  # type: ignore
+try:
     from backend.extractors.base import (
         BaseExtractor,
         ResolveResult,
@@ -178,21 +182,22 @@ class InstagramExtractor(BaseExtractor):
 
                     if v_versions:
                         v_vars: List[MediaVariant] = []
-                        v_versions.sort(key=lambda x: (x.get("width") or 0) * (x.get("height") or 0), reverse=True)
-                        for v_idx, v in enumerate(v_versions):
+                        sized, seen_urls = [], set()
+                        for v in v_versions:
                             v_url = v.get("url")
-                            if not v_url:
-                                continue
-                            h = v.get("height") or 720
-                            q_label = f"{h}p" if h else "HD"
+                            if v_url and v_url not in seen_urls:
+                                seen_urls.add(v_url)
+                                sized.append((v_url, *real_dims(v_url, v.get("width"), v.get("height"))))
+                        sized.sort(key=lambda x: (x[1] or 0) * (x[2] or 0), reverse=True)
+                        for v_idx, (v_url, w, h) in enumerate(sized):
                             var = MediaVariant(
                                 id=f"ig-{shortcode}-{idx}-v{v_idx}",
                                 kind="video",
                                 ext="mp4",
                                 url=v_url,
-                                quality=q_label,
-                                width=v.get("width"),
-                                height=v.get("height"),
+                                quality=quality_label(w, h or 720),
+                                width=w,
+                                height=h,
                                 hasAudio=True
                             )
                             var.finalize(f"instagram_{shortcode}", title=title or caption)
