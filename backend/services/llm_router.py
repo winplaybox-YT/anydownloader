@@ -193,48 +193,74 @@ class LLMRouter:
 
 
     async def complete_json_vision(self, system: str, user: str, images: List[bytes], *,
-                                   temperature: float = 0.6, max_tokens: int = 6000,
+                                   video: Optional[bytes] = None, temperature: float = 0.6, max_tokens: int = 6000,
                                    timeout_s: float = 120.0) -> tuple[Dict[str, Any], LLMResult]:
-        """Gemini multimodal (JPEG frames + text) -> JSON. Falls back to text-only providers
-        (without the images) when Gemini is not configured or fails."""
+        """Gemini multimodal (video or JPEG frames + text) -> JSON. Falls back to text-only providers
+        (without the media) when Gemini is not configured or fails."""
         p = _providers()["gemini"]
-        if p.configured and self.breaker.available(p.name) and images:
+        if p.configured and self.breaker.available(p.name) and (images or video):
             t0 = time.monotonic()
             try:
                 import base64
 
-                parts: List[Dict[str, Any]] = [{"inline_data": {"mime_type": "image/jpeg",
-                                                                "data": base64.b64encode(b).decode()}} for b in images]
-                parts.append({"text": user})
-                r = await self.client.post(
-                    p.url.format(model=p.model),
-                    headers={"x-goog-api-key": p.key, "Content-Type": "application/json"},
-                    timeout=httpx.Timeout(timeout_s, connect=10.0),
-                    json={
-                        "systemInstruction": {"parts": [{"text": system}]},
-                        "contents": [{"role": "user", "parts": parts}],
-                        "generationConfig": {"temperature": temperature, "maxOutputTokens": max_tokens,
-                                             "responseMimeType": "application/json",
-                                             **({"thinkingConfig": {"thinkingBudget": 1024}} if ("2.5" in p.model or "3.8" in p.model) else {})},
-                        # News/vlog footage (accidents, crowds) must not be refused outright.
-                        "safetySettings": [{"category": c, "threshold": "BLOCK_ONLY_HIGH"} for c in (
-                            "HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH",
-                            "HARM_CATEGORY_SEXUALLY_EXPLICIT", "HARM_CATEGORY_DANGEROUS_CONTENT")],
-                    },
-                )
-                r.raise_for_status()
-                data = r.json()
-                cands = data.get("candidates") or []
-                if not cands:
-                    raise LLMError(f"gemini blocked: {data.get('promptFeedback', {}).get('blockReason', 'empty')}")
-                text = "".join(part.get("text", "") for part in cands[0].get("content", {}).get("parts", []))
-                obj = extract_json(text)
-                self.breaker.success(p.name)
-                return obj, LLMResult(text, p.name, p.model, int((time.monotonic() - t0) * 1000))
+                async def request(parts: List[Dict[str, Any]]) -> tuple[Dict[str, Any], str]:
+                    r = await self.client.post(
+                        p.url.format(model=p.model),
+                        headers={"x-goog-api-key": p.key, "Content-Type": "application/json"},
+                        timeout=httpx.Timeout(timeout_s, connect=10.0),
+                        json={
+                            "systemInstruction": {"parts": [{"text": system}]},
+                            "contents": [{"role": "user", "parts": parts}],
+                            "generationConfig": {"temperature": temperature, "maxOutputTokens": max_tokens,
+                                                 "responseMimeType": "application/json",
+                                                 **({"thinkingConfig": {"thinkingBudget": 1024}}
+                                                    if ("2.5" in p.model or "3.8" in p.model) else {})},
+                            # News/vlog footage (accidents, crowds) must not be refused outright.
+                            "safetySettings": [{"category": c, "threshold": "BLOCK_ONLY_HIGH"} for c in (
+                                "HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH",
+                                "HARM_CATEGORY_SEXUALLY_EXPLICIT", "HARM_CATEGORY_DANGEROUS_CONTENT")],
+                        },
+                    )
+                    r.raise_for_status()
+                    data = r.json()
+                    cands = data.get("candidates") or []
+                    if not cands:
+                        raise LLMError(
+                            f"gemini blocked: {data.get('promptFeedback', {}).get('blockReason', 'empty')}")
+                    text = "".join(part.get("text", "") for part in cands[0].get("content", {}).get("parts", []))
+                    return extract_json(text), text
+
+                image_parts: List[Dict[str, Any]] = [{"inline_data": {"mime_type": "image/jpeg",
+                                                                      "data": base64.b64encode(b).decode()}}
+                                                     for b in images]
+                if video:
+                    video_parts = [{"inline_data": {"mime_type": "video/mp4",
+                                                    "data": base64.b64encode(video).decode()}},
+                                   *image_parts, {"text": user}]
+                    try:
+                        obj, text = await request(video_parts)
+                        self.breaker.success(p.name)
+                        return obj, LLMResult(text, p.name, p.model, int((time.monotonic() - t0) * 1000))
+                    except Exception as e:
+                        status = getattr(getattr(e, "response", None), "status_code", None)
+                        log.warning("gemini video failed %s", status or type(e).__name__)
+
+                if images:
+                    frame_user = user
+                    if video is not None:
+                        frame_user += ("\n\n(Note: the full video could not be attached; use only the frames, "
+                                       "which are attached.)")
+                    parts = image_parts + [{"text": frame_user}]
+                    obj, text = await request(parts)
+                    self.breaker.success(p.name)
+                    return obj, LLMResult(text, p.name, p.model, int((time.monotonic() - t0) * 1000))
             except Exception as e:
                 self.breaker.failure(p.name)
-                log.warning("gemini vision failed %s", getattr(getattr(e, "response", None), "status_code", None)
-                            or type(e).__name__)
+                status = getattr(getattr(e, "response", None), "status_code", None)
+                log.warning("gemini vision failed %s", status or type(e).__name__)
+            else:
+                if video:
+                    self.breaker.failure(p.name)
         note = "\n\n(Note: video frames could not be shown to you; rely on the transcript and the creator's brief.)"
         return await self.complete_json(system, user + note, temperature=temperature, max_tokens=max_tokens,
                                         budget_s=timeout_s)

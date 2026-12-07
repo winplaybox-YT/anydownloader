@@ -24,6 +24,7 @@ import numpy as np
 from backend.services.auth_service import refund_credit_for_job
 
 from . import captions as cap
+from . import options as opts
 from . import planner, render, transcribe, tts
 from .options import LANG_BY_ID
 
@@ -384,6 +385,15 @@ async def _process(job: Dict[str, Any], src_path: str) -> None:
                        "Your credits were refunded.")
     duration = info["duration"]
     frames = await asyncio.to_thread(render.extract_frames, src_path, os.path.join(d, "frames"), duration, 8)
+    proxy_path = await asyncio.to_thread(render.make_analysis_proxy, src_path,
+                                         os.path.join(d, "analysis.mp4"), duration)
+    video = None
+    if proxy_path:
+        try:
+            with open(proxy_path, "rb") as f:
+                video = f.read()
+        except OSError:
+            pass
     _update(job, source=info)
 
     # 2. transcript --------------------------------------------------------------
@@ -404,7 +414,12 @@ async def _process(job: Dict[str, Any], src_path: str) -> None:
     plan = await planner.plan_script(frames=[b for _, b in frames], frame_times=[t for t, _ in frames],
                                      brief=s.get("brief", ""), channel=s.get("channel", ""), lang=lang,
                                      caption_script=s["caption_script"], duration=duration, transcript=transcript,
-                                     mode=mode, user_script=s.get("script", ""))
+                                     mode=mode, user_script=s.get("script", ""),
+                                     voice_gender=(opts.VOICE_BY_ID.get(s.get("voice") or "", {}).get("gender") or ""),
+                                     video=video)
+    if plan["llm"] == planner.FALLBACK_SCRIPT_SOURCE and mode != "original":
+        job["warnings"].append(
+            "The AI script writer was busy, so a simple script was used. The AI part of the cost is refunded.")
     hook = plan["hook"] if s.get("overlays", True) else None
     end_card = plan["end_card"] if s.get("overlays", True) else None
 

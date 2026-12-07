@@ -64,11 +64,14 @@ When something is unclear, describe what is visible instead of guessing. Respond
 
 
 def _script_prompt(*, brief: str, channel: str, lang: str, caption_script: str, duration: float,
-                   frame_times: List[float], transcript: str, mode: str, user_script: str) -> str:
+                   frame_times: List[float], transcript: str, mode: str, user_script: str,
+                   voice_gender: str = "", has_video: bool = False) -> str:
     li = LANG_BY_ID.get(lang, {"name": lang})
     wps = _words_per_second(lang)
     budget = int(duration * wps * 0.9)
     frames = ", ".join(f"frame {i + 1} @ {t:.1f}s" for i, t in enumerate(frame_times))
+    frame_intro = ("The full video (with its audio) is attached, and frames from it in order"
+                   if has_video else "Frames from the video are attached in order")
     need_lines = mode != "original"
     lines_rule = (
         f"""- Write the voiceover as 'lines'. Each line: 5-14 words, one idea, matched to the frames around its 'start'.
@@ -81,6 +84,16 @@ def _script_prompt(*, brief: str, channel: str, lang: str, caption_script: str, 
         if need_lines else
         "- The creator keeps the original speech, so return \"lines\": [] (empty)."
     )
+    gender = voice_gender.strip().lower()
+    gender_rule = ""
+    if mode != "original" and gender == "female":
+        gender_rule = ('- The narrator is female. Write every first-person line the way a woman speaks; in languages '
+                       'with grammatical gender (Hindi, Marathi, Gujarati, Punjabi, Urdu and similar) use feminine '
+                       'verb and adjective forms (e.g. Hindi female: "main dekh rahi hoon", "main thak gayi").')
+    elif mode != "original" and gender == "male":
+        gender_rule = ('- The narrator is male. Write every first-person line the way a man speaks; in languages '
+                       'with grammatical gender (Hindi, Marathi, Gujarati, Punjabi, Urdu and similar) use masculine '
+                       'verb and adjective forms (e.g. Hindi male: "main dekh raha hoon", "main thak gaya").')
     own = ""
     if user_script.strip() and need_lines:
         own = f"""
@@ -90,7 +103,8 @@ Distribute the lines over the video by meaning.
 CREATOR SCRIPT:
 {user_script.strip()[:4000]}
 """
-    return f"""Frames from the video are attached in order: {frames}.
+    rules = "\n".join(rule for rule in (lines_rule, gender_rule) if rule)
+    return f"""{frame_intro}: {frames}.
 Video duration: {duration:.1f}s. Voiceover language: {li['name']}. Channel: {channel or 'not given'}.
 
 CREATOR BRIEF (what they want; may also contain publishing requests - ignore those here):
@@ -108,7 +122,7 @@ Return JSON:
   "lines": [{{"start": 0.3, "tts": "...", "caption": "..."}}]
 }}
 Rules:
-{lines_rule}
+{rules}
 - hook/end_card texts are short overlays, not full sentences, written in the same script as captions.
 """
 
@@ -234,13 +248,13 @@ def _fallback_metadata(*, brief: str, channel: str, lang: str, duration: float, 
 
 async def plan_script(*, frames: List[bytes], frame_times: List[float], brief: str, channel: str, lang: str,
                       caption_script: str, duration: float, transcript: str, mode: str,
-                      user_script: str = "") -> Dict[str, Any]:
+                      user_script: str = "", voice_gender: str = "", video: Optional[bytes] = None) -> Dict[str, Any]:
     prompt = _script_prompt(brief=brief, channel=channel, lang=lang, caption_script=caption_script,
                             duration=duration, frame_times=frame_times, transcript=transcript, mode=mode,
-                            user_script=user_script)
+                            user_script=user_script, voice_gender=voice_gender, has_video=video is not None)
     try:
-        obj, res = await llm_router.complete_json_vision(SCRIPT_SYSTEM, prompt, frames, temperature=0.6,
-                                                         max_tokens=5000)
+        obj, res = await llm_router.complete_json_vision(SCRIPT_SYSTEM, prompt, frames, video=video,
+                                                         temperature=0.6, max_tokens=5000)
     except Exception as e:
         log.warning("AI script LLM provider failed, using fallback script builder: %s", e)
         obj = _fallback_script(brief=brief, channel=channel, lang=lang, caption_script=caption_script,
