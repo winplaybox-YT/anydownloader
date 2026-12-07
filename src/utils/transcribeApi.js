@@ -58,3 +58,19 @@ export async function runAi(text, action, targetLanguage) {
   if (typeof body.result !== 'string') throw new Error(UNAVAILABLE);
   return body.result;
 }
+
+// Our resolver returns signed variant tokens (served via /api/download?token=); the server turns them back into the CDN file.
+export function findMedia(node, depth = 0) {
+  if (!node || depth > 6 || typeof node !== 'object') return null;
+  if (Array.isArray(node)) { for (const n of node) { const m = findMedia(n, depth + 1); if (m) return m; } return null; }
+  const direct = (u) => {
+    if (/^https:\/\//.test(u || '')) return u;
+    try { const inner = new URL(u || '', 'https://x.invalid').searchParams.get('url') || ''; return /^https:\/\//.test(inner) ? inner : ''; } catch { return ''; }
+  };
+  const pick = (v) => (direct(v?.downloadUrl) ? { mediaUrl: direct(v.downloadUrl) } : v?.token ? { mediaToken: v.token } : null);
+  const variant = (node.videos || []).find((v) => v && v.hasAudio !== false && !v.needsMerge) || (node.audios || [])[0]
+    || (node.variants || []).find((v) => v?.kind === 'video' && v.hasAudio !== false) || (node.variants || []).find((v) => v?.kind === 'audio');
+  if (variant) return pick(variant);
+  for (const v of Object.values(node)) { const m = findMedia(v, depth + 1); if (m) return m; }
+  return null;
+}

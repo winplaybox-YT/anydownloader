@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, Copy, Download, FileText, Loader2, Mic, Music, RotateCw, Sparkles, Volume2 } from 'lucide-react';
 import { BACKEND_BASE } from '../utils/resolveMedia.js';
+import { startLink, pollJob, runAi, findMedia } from '../utils/transcribeApi.js';
+import { toSrt, toVtt } from '../utils/transcriptExport.js';
 
 const VOICES = [
   ['hi-IN-MadhurNeural', 'Madhur - Hindi, male'],
@@ -22,6 +24,9 @@ function saveText(content, filename, type, onToast) {
 
 const slug = (s, fb) => String(s || fb).slice(0, 30).replace(/[^a-zA-Z0-9_-]/g, '_');
 
+const speechCache = new Map();
+const VOICE_MAX = 1500; // /api/ai/voice reads at most this many characters
+
 export default function AiStudio({ data, title, caption, platform, audios, onDownload, onToast }) {
   const [ai, setAi] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -30,25 +35,57 @@ export default function AiStudio({ data, title, caption, platform, audios, onDow
   const [speaking, setSpeaking] = useState(false);
   const [voiceUri, setVoiceUri] = useState(null);
   const [copied, setCopied] = useState('');
-  const started = useRef(false);
+  const abortRef = useRef(null);
+  const [progress, setProgress] = useState(0);
 
-  async function load() {
-    if (loading) return;
-    setLoading(true); setError('');
-    try {
-      const r = await fetch(`${BACKEND_BASE}/api/ai/captions`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: data.sourceUrl || data.url || '', title, caption, platform }),
-      });
-      const j = r.ok ? await r.json() : null;
-      if (j && j.ok) setAi(j);
-      else setError('AI captions are busy right now. Please try again in a moment.');
-    } catch {
-      setError('Could not reach the AI service. Check your connection and try again.');
-    } finally { setLoading(false); }
+  // Older title/caption-based suite, used only when the speech service can't hear this video.
+  async function loadGenerated() {
+    const r = await fetch(`${BACKEND_BASE}/api/ai/captions`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: data.sourceUrl || data.url || '', title, caption, platform }),
+    });
+    const j = r.ok ? await r.json() : null;
+    if (!j || !j.ok) throw new Error('busy');
+    return j;
   }
 
-  useEffect(() => { if (!started.current) { started.current = true; load(); } }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const src = data.sourceUrl || data.url || '';
+  useEffect(() => { if (ai?.is_real_speech && src) speechCache.set(src, ai); }, [ai, src]);
+
+  async function load(fresh = true) {
+    if (loading) return;
+    abortRef.current?.abort();
+    const ctrl = new AbortController(); abortRef.current = ctrl;
+    if (!fresh && speechCache.has(src)) { setAi(speechCache.get(src)); return; }
+    setLoading(true); setError(''); setProgress(0); setAi(null);
+    try {
+      const { job, token } = await startLink(src, 'auto', findMedia(data));
+      const res = await pollJob(job.id, token, { signal: ctrl.signal, onProgress: (j) => setProgress(j.progress || 0) });
+      if (!res?.text) throw new Error('nospeech');
+      const segs = res.segments || [];
+      // AI extras can land after the tab closed; keep them in the cache so a reopen shows them.
+      const patch = (p) => {
+        if (!ctrl.signal.aborted) setAi((a) => a && { ...a, ...p });
+        else if (speechCache.has(src)) speechCache.set(src, { ...speechCache.get(src), ...p });
+      };
+      setAi({ is_real_speech: true, transcript: res.text, srt: toSrt(segs), vtt: toVtt(segs), caption: '', hashtags: '', hooks: [], language: res.language, words: res.words });
+      setLoading(false);
+      runAi(res.text, 'summary').then((t) => patch({ summary: t })).catch(() => {});
+      runAi(res.text, 'social').then((t) => patch({ caption: t })).catch(() => {});
+      return;
+    } catch (e) {
+      if (e?.name === 'AbortError') return;
+    }
+    try {
+      const j = await loadGenerated();
+      if (!ctrl.signal.aborted) setAi(j);
+    } catch {
+      if (!ctrl.signal.aborted) setError('Could not read the audio of this video right now. Please try again in a moment.');
+    } finally { if (!ctrl.signal.aborted) setLoading(false); }
+  }
+
+
+  useEffect(() => { load(false); return () => abortRef.current?.abort(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function speak() {
     const text = ai?.transcript || caption || title;
@@ -59,7 +96,7 @@ export default function AiStudio({ data, title, caption, platform, audios, onDow
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, voice }),
       });
       const j = r.ok ? await r.json() : null;
-      if (j && j.ok && j.data_uri) { setVoiceUri(j.data_uri); onToast('Voiceover ready'); }
+      if (j && j.ok && j.data_uri) { setVoiceUri(j.data_uri); onToast(text.length > VOICE_MAX ? 'Voiceover ready (first part of the transcript only)' : 'Voiceover ready'); }
       else onToast('Voiceover failed. Try again.');
     } catch { onToast('Voiceover failed. Try again.'); }
     finally { setSpeaking(false); }
@@ -74,13 +111,13 @@ export default function AiStudio({ data, title, caption, platform, audios, onDow
       <div className="flex items-start gap-3 rounded-2xl bg-[var(--accent-bg)] p-4">
         <Sparkles className="w-5 h-5 mt-0.5 text-[var(--accent)] shrink-0" />
         <div className="flex-1 text-sm">
-          <p className="font-bold text-[var(--text)]">Subtitles, transcript and voiceover</p>
+          <p className="font-bold text-[var(--text)]">What the video says</p>
           <p className="text-[var(--text-muted)] mt-0.5">
-            {ai?.is_real_speech ? 'Taken from the spoken audio in this video.' : 'Generated from the title and caption. Check it before you publish.'}
+            {loading ? 'Listening to the spoken audio...' : ai?.is_real_speech ? 'Transcribed from the spoken audio in this video, with subtitles, summary and caption.' : 'We could not hear speech in this video, so this is written from the title and caption. Check it before you publish.'}
           </p>
         </div>
         {!loading && (
-          <button type="button" onClick={load} className="shrink-0 h-9 px-3 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-sm font-semibold flex items-center gap-1.5">
+          <button type="button" onClick={() => load()} className="shrink-0 h-9 px-3 rounded-xl bg-[var(--surface)] border border-[var(--border)] text-sm font-semibold flex items-center gap-1.5">
             <RotateCw className="w-4 h-4" /> Redo
           </button>
         )}
@@ -89,13 +126,13 @@ export default function AiStudio({ data, title, caption, platform, audios, onDow
       {loading && (
         <div className="space-y-2.5" aria-busy="true">
           <div className="ovd-skeleton h-14 rounded-2xl" /><div className="ovd-skeleton h-14 rounded-2xl" /><div className="ovd-skeleton h-24 rounded-2xl" />
-          <p className="text-sm text-[var(--text-muted)] text-center">Listening to the video...</p>
+          <p className="text-sm text-[var(--text-muted)] text-center">Listening to the video... {progress ? `${progress}%` : ''}</p>
         </div>
       )}
 
       {error && !loading && (
         <div role="alert" className="rounded-2xl bg-[var(--negative-bg)] p-4 text-sm flex items-center justify-between gap-3">
-          <span>{error}</span><button type="button" onClick={load} className="font-semibold underline">Try again</button>
+          <span>{error}</span><button type="button" onClick={() => load()} className="font-semibold underline">Try again</button>
         </div>
       )}
 
@@ -111,9 +148,9 @@ export default function AiStudio({ data, title, caption, platform, audios, onDow
             <button type="button" className={action} onClick={() => saveText(ai.transcript, `${slug(title, 'transcript')}_transcript.txt`, 'text/plain', onToast)}>
               <FileText className="w-5 h-5 text-[var(--accent)]" /><span><b className="block text-sm">Transcript (.txt)</b><span className="text-xs text-[var(--text-muted)]">Full text of what is said</span></span>
             </button>
-            <button type="button" className={action} onClick={() => copy(`${ai.caption}\n\n${ai.hashtags}`, 'post')}>
+            <button type="button" className={action} disabled={!ai.caption} onClick={() => copy([ai.caption, ai.hashtags].filter(Boolean).join('\n\n'), 'post')}>
               {copied === 'post' ? <Check className="w-5 h-5 text-[var(--positive)]" /> : <Copy className="w-5 h-5 text-[var(--accent)]" />}
-              <span><b className="block text-sm">{copied === 'post' ? 'Copied' : 'Copy caption and hashtags'}</b><span className="text-xs text-[var(--text-muted)]">Ready to paste in a post</span></span>
+              <span><b className="block text-sm">{copied === 'post' ? 'Copied' : ai.caption ? 'Copy caption and hashtags' : 'Writing caption...'}</b><span className="text-xs text-[var(--text-muted)]">Ready to paste in a post</span></span>
             </button>
             {audios[0] && (
               <button type="button" className={action} onClick={() => onDownload({ ...audios[0], kind: 'audio' }, 'ai_audio')}>
@@ -121,6 +158,15 @@ export default function AiStudio({ data, title, caption, platform, audios, onDow
               </button>
             )}
           </div>
+
+          {ai.is_real_speech && (
+            <div className="rounded-2xl border border-[var(--border)] p-4 space-y-2">
+              <h3 className="text-sm font-bold flex items-center gap-1.5"><Sparkles className="w-4 h-4 text-[var(--accent)]" />Summary</h3>
+              {ai.summary
+                ? <p className="text-sm leading-relaxed whitespace-pre-line select-text">{ai.summary}</p>
+                : <div className="ovd-skeleton h-16 rounded-xl" aria-label="Writing summary" />}
+            </div>
+          )}
 
           <div className="rounded-2xl border border-[var(--border)] p-4 space-y-2.5">
             <div className="flex items-center justify-between gap-3">

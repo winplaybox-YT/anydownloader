@@ -3,7 +3,7 @@ import {
   Mic, Square, Upload, Link2, Loader2, Copy, Check, FileText, FileType2, Captions, Share2, Sparkles, Languages,
   Trash2, History, ListChecks, Mail, Wand2, AlignLeft, Hash, Heading, X, ClipboardPaste, ChevronDown,
 } from 'lucide-react';
-import { startUpload, startLink, pollJob, runAi } from '../utils/transcribeApi.js';
+import { startUpload, startLink, pollJob, runAi, findMedia } from '../utils/transcribeApi.js';
 import { resolveMedia } from '../utils/resolveMedia.js';
 import { toSrt, toVtt, toTimestamped, toDocx, download, safeName, clock } from '../utils/transcriptExport.js';
 import { SPOKEN_LANGUAGES, TRANSLATE_LANGUAGES } from '../data/transcribeTools.js';
@@ -18,17 +18,6 @@ const AI = [
 
 const loadHistory = () => { try { return JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]'); } catch { return []; } };
 const saveHistory = (h) => { try { localStorage.setItem(HISTORY_KEY, JSON.stringify(h.slice(0, 30))); } catch { /* quota */ } };
-
-// Our resolver returns signed variant tokens (served via /api/download?token=); the server turns them back into the CDN file.
-function findMedia(node, depth = 0) {
-  if (!node || depth > 6 || typeof node !== 'object') return null;
-  if (Array.isArray(node)) { for (const n of node) { const m = findMedia(n, depth + 1); if (m) return m; } return null; }
-  const pick = (v) => (/^https:\/\//.test(v?.downloadUrl || '') ? { mediaUrl: v.downloadUrl } : v?.token ? { mediaToken: v.token } : null);
-  const variant = (node.videos || []).find((v) => v && v.hasAudio !== false && !v.needsMerge) || (node.audios || [])[0];
-  if (variant) return pick(variant);
-  for (const v of Object.values(node)) { const m = findMedia(v, depth + 1); if (m) return m; }
-  return null;
-}
 
 function Btn({ onClick, icon: Icon, children, primary, disabled, title }) {
   return (
@@ -75,6 +64,7 @@ export default function TranscribeTool({ mode = 'record', accept, placeholder })
   }, [rec]);
 
   const finish = useCallback((res, title) => {
+    if (!res?.text?.trim()) { setBusy(null); setError('No speech was found in this audio. Try a clip where someone is talking.'); return; }
     const entry = { id: Date.now().toString(36), title: res.title || title || 'Transcript', date: Date.now(), ...res };
     setResult(entry); setText(res.text); setAi({}); setView('text'); setBusy(null);
     setHistory((h) => { const n = [entry, ...h.filter((x) => x.id !== entry.id)]; saveHistory(n); return n; });
