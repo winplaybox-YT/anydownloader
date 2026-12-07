@@ -297,8 +297,15 @@ def _is_youtube(url: str) -> bool:
 def _youtube_rescue(url: str, workdir: str) -> str:
     """When yt-dlp is bot-checked, use the homepage downloader's fallbacks: pytubefix, then the PC worker."""
     m = _main()
+    cap = MAX_UPLOAD_MB * 1024 * 1024
     try:
-        return m._yt_fb().download_audio(url, "128", workdir)
+        path = m._yt_fb().download_audio(url, "128", workdir)
+        if os.path.getsize(path) > cap:
+            os.remove(path)
+            raise UserError(f"That file is larger than {MAX_UPLOAD_MB} MB.")
+        return path
+    except UserError:
+        raise
     except Exception as e:
         log.info("transcribe: pytubefix failed for %s: %s", url, str(e)[:160])
     try:
@@ -309,7 +316,7 @@ def _youtube_rescue(url: str, workdir: str) -> str:
         return ""
     import httpx
 
-    dest, size, cap = os.path.join(workdir, "source.worker"), 0, MAX_UPLOAD_MB * 1024 * 1024
+    dest, size = os.path.join(workdir, "source.worker"), 0
     try:  # the worker URL was already checked by _download_via_worker (configured host, public DNS)
         with httpx.Client(timeout=180, follow_redirects=False) as c, c.stream("GET", worker_url) as r:
             if r.status_code != 200:

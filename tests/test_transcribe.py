@@ -296,3 +296,15 @@ def test_youtube_rescue_tries_pytubefix_then_worker(monkeypatch, tmp_path):
     assert tr._youtube_rescue("https://youtu.be/x", str(tmp_path)) == ""
     assert calls == ["pytubefix", "audio"]
     assert tr._is_youtube("https://m.youtube.com/watch?v=1") and not tr._is_youtube("https://notyoutube.com/x")
+
+
+def test_youtube_rescue_rejects_oversized_audio(monkeypatch, tmp_path):
+    import types
+    big = tmp_path / "media.mp3"
+    big.write_bytes(b"x" * 2048)
+    monkeypatch.setattr(tr, "MAX_UPLOAD_MB", 0.001)
+    fb = types.SimpleNamespace(download_audio=lambda url, q, d: str(big))
+    monkeypatch.setattr(tr, "_main", lambda: types.SimpleNamespace(_yt_fb=lambda: fb))
+    with pytest.raises(tr.UserError):
+        tr._youtube_rescue("https://youtu.be/x", str(tmp_path))
+    assert not big.exists()
