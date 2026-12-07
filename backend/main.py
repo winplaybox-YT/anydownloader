@@ -1984,15 +1984,16 @@ def extract_media_base(url: str, forced_platform: Optional[str] = None):
             "stream_url": audio_stream_192,
             "download_name": name_192
         })
-        audio_formats.append({
-            "id": "m4a-hq",
-            "quality": "Original Stream (M4A)",
-            "format": primary_audio.get("ext") or "m4a",
-            "size": audio_size,
-            "url": audio_url,
-            "stream_url": f"/api/stream?url={urllib.parse.quote(audio_url)}&filename={urllib.parse.quote(name_orig)}",
-            "download_name": name_orig
-        })
+        if primary_audio.get("vcodec") == "none":  # a progressive video stream is not an "original audio" file
+            audio_formats.append({
+                "id": "m4a-hq",
+                "quality": "Original Stream (M4A)",
+                "format": primary_audio.get("ext") or "m4a",
+                "size": audio_size,
+                "url": audio_url,
+                "stream_url": f"/api/stream?url={urllib.parse.quote(audio_url)}&filename={urllib.parse.quote(name_orig)}",
+                "download_name": name_orig
+            })
 
     # Process Thumbnails (All Qualities)
     thumbnails_list = []
