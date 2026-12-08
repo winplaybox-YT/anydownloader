@@ -410,3 +410,32 @@ def test_expired_admin_plan_reverts_on_identity_load(account):
     with auth._connect() as conn:
         user = conn.execute("SELECT plan, plan_status, plan_admin_expires_at FROM users WHERE id='v2-user'").fetchone()
     assert tuple(user) == ("free", "expired", None)
+
+
+@pytest.mark.parametrize(("subscription_status", "expected_plan", "expected_status"), [
+    ("active", "plan1", "active"),
+    ("cancelled", "free", "expired"),
+])
+def test_admin_plan_expiry_restores_paid_subscription(account, monkeypatch, subscription_status, expected_plan, expected_status):
+    subscription_id = "sub-existing-plan1"
+    with auth._connect(immediate=True) as conn:
+        conn.execute("""UPDATE users SET plan='plan1', plan_status='active', dodo_subscription_id=?
+            WHERE id='v2-user'""", (subscription_id,))
+        conn.execute("""INSERT INTO subscriptions
+            (subscription_id, entity_type, entity_id, plan_id, status, updated_at)
+            VALUES (?, 'user', 'v2-user', 'plan1', ?, ?)""",
+                     (subscription_id, subscription_status, time.time()))
+    response = owner_billing_client(monkeypatch, account).post("/api/admin/billing/users", json={
+        "action": "set_plan", "user": "v2-user", "plan": "plan3", "days": 7,
+        "grant_credits": False, "reason": "temporary admin plan",
+    })
+    assert response.status_code == 200, response.text
+    with auth._connect(immediate=True) as conn:
+        conn.execute("""UPDATE users SET plan_admin_expires_at=?, dodo_subscription_id=?
+            WHERE id='v2-user'""", (time.time() - 1, subscription_id))
+
+    identity = auth.get_user_from_jwt(auth.issue_session_jwt(account))
+    assert identity["plan"] == expected_plan and identity["plan_status"] == expected_status
+    with auth._connect() as conn:
+        user = conn.execute("SELECT plan, plan_status, plan_admin_expires_at FROM users WHERE id='v2-user'").fetchone()
+    assert tuple(user) == (expected_plan, expected_status, None)

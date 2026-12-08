@@ -590,6 +590,7 @@ def _user_identity(u: Dict[str, Any]) -> Dict[str, Any]:
 def _free_user_daily_topup(conn: sqlite3.Connection, u: Dict[str, Any]) -> None:
     """Time-based entitlements, applied lazily whenever the account is used:
     - an expired 24-hour pass falls back to Free;
+    - an expired admin plan restores an active subscription when present, otherwise Free;
     - yearly plans receive their monthly credits once per 30 days of the paid year;
     - Free accounts are topped back up to the daily floor."""
     from backend.services.billing import credit_ledger
@@ -602,10 +603,17 @@ def _free_user_daily_topup(conn: sqlite3.Connection, u: Dict[str, Any]) -> None:
         u["plan"], u["plan_status"] = "free", "expired"
         plan = "free"
     if u.get("plan_admin_expires_at") is not None and float(u["plan_admin_expires_at"]) < now:
-        conn.execute("""UPDATE users SET plan = 'free', plan_status = 'expired',
-                        plan_admin_expires_at = NULL, updated_at = ? WHERE id = ?""", (now, u["id"]))
-        u["plan"], u["plan_status"], u["plan_admin_expires_at"] = "free", "expired", None
-        plan = "free"
+        subscription = None
+        if u.get("dodo_subscription_id"):
+            subscription = conn.execute("""SELECT plan_id FROM subscriptions
+                WHERE subscription_id = ? AND status NOT IN ('cancelled', 'expired', 'failed')""",
+                                        (u["dodo_subscription_id"],)).fetchone()
+        paid_plan = subscription["plan_id"] if subscription and plan_kind(subscription["plan_id"]) == "subscription" else None
+        restored_plan, restored_status = (paid_plan, "active") if paid_plan else ("free", "expired")
+        conn.execute("""UPDATE users SET plan = ?, plan_status = ?, plan_admin_expires_at = NULL,
+                        updated_at = ? WHERE id = ?""", (restored_plan, restored_status, now, u["id"]))
+        u["plan"], u["plan_status"], u["plan_admin_expires_at"] = restored_plan, restored_status, None
+        plan = restored_plan
     if plan.endswith("_yearly"):
         g = conn.execute("""SELECT payment_id, credits, created_at FROM payment_grants
                             WHERE entity_type='user' AND entity_id=? AND plan_id=? AND status='granted'
