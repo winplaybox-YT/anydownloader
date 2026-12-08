@@ -9,16 +9,19 @@ from backend.services.autopilot_retention import expired_jobs, purge_expired, re
 
 
 class FakeDB:
-    def __init__(self, rows=None, configured=True, remove_error=None):
+    def __init__(self, rows=None, configured=True, remove_error=None, publish_rows=None):
         self.rows = rows or []
         self.configured = configured
         self.remove_error = remove_error
+        self.publish_rows = publish_rows or []
         self.select_calls = []
         self.removed_paths = []
         self.updates = []
 
     async def select(self, table, params):
         self.select_calls.append((table, params))
+        if params.get("kind") == "eq.publish":
+            return self.publish_rows
         return self.rows
 
     async def remove_files(self, paths):
@@ -112,14 +115,21 @@ class TestAutopilotRetention(unittest.IsolatedAsyncioTestCase):
             {"id": "in.(expired-video,expired-thumb)"},
             {"video_path": None, "thumb_path": None},
         )])
-        self.assertEqual(db.select_calls[0][0], "ap_jobs")
-        self.assertEqual(db.select_calls[0][1], {
-            "status": "in.(done,failed,canceled)",
-            "finished_at": f"lt.{(self.now - timedelta(days=14)).isoformat()}",
-            "or": "(video_path.not.is.null,thumb_path.not.is.null)",
-            "select": "id,status,finished_at,video_path,thumb_path,publish",
-            "limit": "200",
-        })
+        self.assertEqual(db.select_calls, [
+            ("ap_jobs", {
+                "kind": "eq.publish",
+                "status": "in.(queued,running)",
+                "select": "source_job:spec->>source_job",
+                "limit": "1000",
+            }),
+            ("ap_jobs", {
+                "status": "in.(done,failed,canceled)",
+                "finished_at": f"lt.{(self.now - timedelta(days=14)).isoformat()}",
+                "or": "(video_path.not.is.null,thumb_path.not.is.null)",
+                "select": "id,status,finished_at,video_path,thumb_path,publish",
+                "limit": "200",
+            }),
+        ])
 
     async def test_purge_does_nothing_when_db_is_not_configured(self):
         db = FakeDB(configured=False)
@@ -141,6 +151,25 @@ class TestAutopilotRetention(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(db.updates, [])
         self.assertEqual(db.removed_paths, [])
+
+    async def test_queued_publish_protects_its_source_from_purge(self):
+        db = FakeDB(
+            [
+                _job("queued-source", self.now, video_path="renders/queued-source.mp4"),
+                _job("unreferenced", self.now, video_path="renders/unreferenced.mp4"),
+            ],
+            publish_rows=[{"source_job": "queued-source"}],
+        )
+
+        count = await purge_expired(db, now_ts=self.now, days=14)
+
+        self.assertEqual(count, 1)
+        self.assertEqual(db.removed_paths, ["renders/unreferenced.mp4"])
+        self.assertEqual(db.updates, [(
+            "ap_jobs",
+            {"id": "in.(unreferenced)"},
+            {"video_path": None, "thumb_path": None},
+        )])
 
     def test_retention_days_default_disable_and_clamp(self):
         with patch.dict(os.environ, {}, clear=True):

@@ -46,15 +46,23 @@ def _utc_datetime(value: Any) -> datetime | None:
     return parsed.astimezone(timezone.utc)
 
 
-def expired_jobs(rows: Iterable[Dict[str, Any]], now_ts: Any, days: int | str) -> List[Dict[str, Any]]:
+def expired_jobs(
+    rows: Iterable[Dict[str, Any]],
+    now_ts: Any,
+    days: int | str,
+    protected_ids: set[str] | None = None,
+) -> List[Dict[str, Any]]:
     retention = retention_days(days)
     now = _utc_datetime(now_ts)
     if not retention or now is None:
         return []
 
     cutoff = now - timedelta(days=retention)
+    protected = {str(job_id) for job_id in protected_ids or ()}
     expired: List[Dict[str, Any]] = []
     for row in rows:
+        if str(row.get("id")) in protected:
+            continue
         if str(row.get("status") or "").lower() not in _TERMINAL_JOB_STATUSES:
             continue
         finished_at = _utc_datetime(row.get("finished_at"))
@@ -88,6 +96,13 @@ async def purge_expired(db: Any, now_ts: Any = None, days: int | str | None = No
     if now is None:
         raise ValueError("now_ts must be a timestamp or ISO datetime")
     cutoff = now - timedelta(days=retention)
+    publish_rows = await db.select("ap_jobs", {
+        "kind": "eq.publish",
+        "status": "in.(queued,running)",
+        "select": "source_job:spec->>source_job",
+        "limit": "1000",
+    })
+    protected_ids = {str(row["source_job"]) for row in publish_rows if row.get("source_job")}
     rows = await db.select("ap_jobs", {
         "status": "in.(done,failed,canceled)",
         "finished_at": f"lt.{cutoff.isoformat()}",
@@ -95,7 +110,7 @@ async def purge_expired(db: Any, now_ts: Any = None, days: int | str | None = No
         "select": "id,status,finished_at,video_path,thumb_path,publish",
         "limit": "200",
     })
-    candidates = expired_jobs(rows, now, retention)
+    candidates = expired_jobs(rows, now, retention, protected_ids=protected_ids)
     purged = 0
     for start in range(0, len(candidates), _BATCH_SIZE):
         batch = candidates[start:start + _BATCH_SIZE]
