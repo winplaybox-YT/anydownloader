@@ -79,6 +79,11 @@ class TestCaptions(unittest.TestCase):
         self.assertEqual(box_style.split(",")[6], captions.ass_color("#FFE500"))
         self.assertIn(r"\1a&HFF&\3a&HFF&\4a&HFF&", wordbox)
         self.assertIn(r"\1a&HFF&\3a&H00&\4a&H00&", wordbox)
+        active_text = rf"{{\c{captions.ass_color('#000000')}\bord0\shad0}}"
+        restored_text = rf"{{\c{captions.ass_color('#FFFFFF')}\bord6.00\shad2.00}}"
+        self.assertIn(active_text, wordbox)
+        self.assertIn(restored_text, wordbox)
+        self.assertLess(wordbox.index(active_text), wordbox.index(restored_text))
         self.assertIn("Dialogue: 0,", wordbox)
         self.assertIn("Dialogue: 1,", wordbox)
 

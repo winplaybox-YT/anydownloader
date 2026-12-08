@@ -204,9 +204,10 @@ def build_ass(*, words: List[Dict[str, Any]], style: str, width: int, height: in
                 doc.event(w["s"], after, "Cap", pos + text)
 
     elif style == "wordbox":
+        outline, shadow = 6 * unit, 2 * unit
         doc.style("WordBox", font, int(78 * unit), ass_color("#FFFFFF", 0xFF),
                   ass_color("#FFFFFF", 0xFF), acc, acc, 3, 10 * unit, 0)
-        doc.style("Cap", font, int(78 * unit), white, white, black, black, 1, 6 * unit, 2 * unit)
+        doc.style("Cap", font, int(78 * unit), white, white, black, black, 1, outline, shadow)
         chs = chunk(words, 3, 60)
         for ci, ch in enumerate(chs):
             end = hold_end(chs, ci)
@@ -217,7 +218,8 @@ def build_ass(*, words: List[Dict[str, Any]], style: str, width: int, height: in
                     text = esc(_upper(x["w"]))
                     if wj == wi:
                         box_parts.append(r"{\1a&HFF&\3a&H00&\4a&H00&}" + text)
-                        text_parts.append(rf"{{\c{black}}}" + text + rf"{{\c{white}}}")
+                        text_parts.append(rf"{{\c{black}\bord0\shad0}}" + text
+                                          + rf"{{\c{white}\bord{outline:.2f}\shad{shadow:.2f}}}")
                     else:
                         box_parts.append(r"{\1a&HFF&\3a&HFF&\4a&HFF&}" + text)
                         text_parts.append(text)

@@ -327,6 +327,19 @@ class TestWorker(unittest.TestCase):
         self.worker.settle(job)
         self.assertEqual(self._credits(), before + 1)
 
+    def test_successful_unapplied_audio_refunds_with_fallback_once(self):
+        job = self._job(cost=2)
+        before = self._credits()
+        job["billing"].update({"script_cost": 1, "silence_cut_cost": 1})
+        self.pipeline._update(job, status="done", result={
+            "llm": "fallback:script_builder",
+            "silence_cut_applied": False,
+        })
+
+        self.worker.settle(job)
+        self.worker.settle(job)
+        self.assertEqual(self._credits(), before + 2)
+
     def test_orphan_is_requeued_then_failed_and_refunded(self):
         job = self._job(cost=1)
         before = self._credits()
