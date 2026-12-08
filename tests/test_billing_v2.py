@@ -316,6 +316,38 @@ def test_owner_sets_plan_with_expiry_credits_and_audit(account, monkeypatch):
     assert audit["target"] == "v2-user: free -> plan2 (30 days, credits +75) customer upgrade"
 
 
+def test_payment_plan_clears_admin_expiry(account, monkeypatch):
+    started = time.time()
+    response = owner_billing_client(monkeypatch, account).post("/api/admin/billing/users", json={
+        "action": "set_plan", "user": "v2-user", "plan": "plan1", "days": 7,
+        "grant_credits": False, "reason": "temporary admin plan",
+    })
+    assert response.status_code == 200, response.text
+    with auth._connect() as conn:
+        expiry = conn.execute("SELECT plan_admin_expires_at FROM users WHERE id='v2-user'").fetchone()[0]
+    assert abs(expiry - (started + 7 * 86400)) < 2
+
+    paid = auth.grant_payment("paid-plan2-after-admin", ("user", account["user_id"]),
+                             auth.get_plan("plan2"), subscription_id="sub-after-admin")
+    assert paid["ok"]
+    with auth._connect() as conn:
+        user = conn.execute("SELECT plan, plan_admin_expires_at FROM users WHERE id='v2-user'").fetchone()
+    assert user["plan"] == "plan2" and user["plan_admin_expires_at"] is None
+
+    token = auth.issue_session_jwt(account)
+    class FutureClock:
+        @staticmethod
+        def time():
+            return expiry + 1
+
+    monkeypatch.setattr(auth, "time", FutureClock)
+    identity = auth.get_user_from_jwt(token)
+    assert identity["plan"] == "plan2"
+    with auth._connect() as conn:
+        user = conn.execute("SELECT plan, plan_admin_expires_at FROM users WHERE id='v2-user'").fetchone()
+    assert user["plan"] == "plan2" and user["plan_admin_expires_at"] is None
+
+
 def test_owner_free_plan_clears_admin_expiry(account, monkeypatch):
     with auth._connect(immediate=True) as conn:
         conn.execute("UPDATE users SET plan='plan2', plan_admin_expires_at=? WHERE id='v2-user'",

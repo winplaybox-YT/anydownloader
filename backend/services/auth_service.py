@@ -639,7 +639,7 @@ def _merge_guest(conn: sqlite3.Connection, user: Dict[str, Any], guest_id: Optio
         return
     g = dict(grow)
     if g.get("plan") and g["plan"] != "free" and (user.get("plan") or "free") == "free":
-        conn.execute("UPDATE users SET plan = ?, dodo_subscription_id = ? WHERE id = ?",
+        conn.execute("UPDATE users SET plan = ?, dodo_subscription_id = ?, plan_admin_expires_at = NULL WHERE id = ?",
                      (g["plan"], g.get("dodo_subscription_id"), user["id"]))
         conn.execute("UPDATE subscriptions SET entity_type = 'user', entity_id = ? WHERE entity_type = 'guest' AND entity_id = ?",
                      (user["id"], guest_id))
@@ -1041,11 +1041,12 @@ def grant_payment(payment_id: str, owner: Tuple[str, str], plan: Dict[str, Any],
             if entity_type == "user":
                 if kind == "pass":
                     conn.execute("""UPDATE users SET plan = ?, plan_status = 'active', dodo_subscription_id = NULL,
-                                    plan_renews_at = ?, updated_at = ? WHERE id = ?""",
+                                    plan_renews_at = ?, plan_admin_expires_at = NULL, updated_at = ? WHERE id = ?""",
                                  (plan["id"], now + DAY_PASS_SECONDS, now, entity_id))
                 else:
                     conn.execute("""UPDATE users SET plan = ?, plan_status = 'active',
-                                    dodo_subscription_id = COALESCE(?, dodo_subscription_id), updated_at = ? WHERE id = ?""",
+                                    dodo_subscription_id = COALESCE(?, dodo_subscription_id),
+                                    plan_admin_expires_at = NULL, updated_at = ? WHERE id = ?""",
                                  (plan["id"], subscription_id or None, now, entity_id))
             else:
                 conn.execute("""UPDATE guest_sessions SET plan = ?, max_resolution = ?, dodo_subscription_id = COALESCE(?, dodo_subscription_id)
@@ -1114,7 +1115,8 @@ def update_subscription_status(subscription_id: str, status: str, owner: Optiona
             if attached and attached["dodo_subscription_id"] == subscription_id:
                 _set_plan_free(conn, entity_type, entity_id, status)
         elif entity_type == "user" and plan_id and plan_kind(plan_id) == "subscription":
-            conn.execute("""UPDATE users SET plan = ?, plan_status = 'active', dodo_subscription_id = ?, plan_renews_at = COALESCE(?, plan_renews_at)
+            conn.execute("""UPDATE users SET plan = ?, plan_status = 'active', dodo_subscription_id = ?,
+                            plan_renews_at = COALESCE(?, plan_renews_at), plan_admin_expires_at = NULL
                             WHERE id = ?""", (plan_id, subscription_id, next_billing_at, entity_id))
     return {"ok": True, "action": f"subscription_{status}"}
 
