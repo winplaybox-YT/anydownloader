@@ -397,7 +397,16 @@ class TestSilenceCut(unittest.TestCase):
             cut = os.path.join(work_dir, "cut.mp4")
             self._clip(source, True)
             self.assertEqual(render.probe(source)["has_audio"], True)
-            cut_path = render.cut_silence(source, cut, render.probe(source))
+            with patch.object(render, "run", wraps=render.run) as run:
+                cut_path = render.cut_silence(source, cut, render.probe(source))
+            graph_call = next(call for call in run.call_args_list if "-filter_complex" in call.args[0])
+            graph_args = graph_call.args[0]
+            graph = graph_args[graph_args.index("-filter_complex") + 1]
+            self.assertNotIn("split", graph)
+            self.assertNotIn("concat", graph)
+            self.assertIn("fps=30,select=", graph)
+            self.assertIn(r"between(t\,", graph)
+            self.assertIn("aresample=async=1:first_pts=0,aselect=", graph)
             self.assertEqual(cut_path, cut)
             self.assertAlmostEqual(render.probe(cut)["duration"], 2.3, delta=0.4)
 
