@@ -42,14 +42,45 @@ class TestCaptions(unittest.TestCase):
         self.assertTrue(self.words[3]["brk"])  # "mein," ends a phrase
 
     def test_every_style_renders_events(self):
-        for st in ["pop", "single", "box", "karaoke", "minimal"]:
-            ass = captions.build_ass(words=self.words, style=st, width=1080, height=1920, font="Inter Black",
-                                     accent="#FFE500", duration=5)
-            self.assertIn("PlayResY: 1920", ass)
-            self.assertGreater(ass.count("Dialogue:"), 1, st)
+        for st in (style["id"] for style in options.CAPTION_STYLES if style["id"] != "none"):
+            for width, height in ((1080, 1920), (1920, 1080)):
+                ass = captions.build_ass(words=self.words, style=st, width=width, height=height, font="Inter Black",
+                                         accent="#FFE500", duration=5)
+                self.assertIn(f"PlayResY: {height}", ass)
+                self.assertGreater(ass.count("Dialogue:"), 1, f"{st} {width}x{height}")
         none = captions.build_ass(words=self.words, style="none", width=1080, height=1920, font="Inter Black",
                                   duration=5)
         self.assertNotIn("Dialogue:", none)
+
+    def test_caption_catalog_has_tiers_and_new_styles_support_overrides(self):
+        self.assertEqual(len(options.CAPTION_STYLES), 12)
+        self.assertTrue(all(style.get("tier") in ("basic", "standard", "all")
+                            for style in options.CAPTION_STYLES))
+        new_styles = ("neon", "bubble", "typewriter", "wordbox", "gradient", "outline")
+        for style in new_styles:
+            ass = captions.build_ass(words=self.words, style=style, width=1080, height=1920, font="Inter Black",
+                                     accent="#FFE500", duration=5, overrides={"size": 80})
+            self.assertGreater(ass.count("Dialogue:"), 1, style)
+        typewriter = captions.build_ass(words=self.words, style="typewriter", width=1080, height=1920,
+                                        font="Inter Black", duration=5, overrides={"size": 80})
+        self.assertIn("CapBox", typewriter)
+
+    def test_typewriter_and_wordbox_use_their_box_colors(self):
+        typewriter = captions.build_ass(words=self.words, style="typewriter", width=1080, height=1920,
+                                        font="Inter Black", duration=5)
+        typewriter_style = next(line for line in typewriter.splitlines() if line.startswith("Style: Cap,"))
+        self.assertEqual(typewriter_style.split(",")[5], captions.ass_color("#111827", 0x50))
+        self.assertEqual(typewriter_style.split(",")[6], captions.ass_color("#111827", 0x50))
+
+        wordbox = captions.build_ass(words=self.words, style="wordbox", width=1080, height=1920,
+                                     font="Inter Black", duration=5)
+        box_style = next(line for line in wordbox.splitlines() if line.startswith("Style: WordBox,"))
+        self.assertEqual(box_style.split(",")[5], captions.ass_color("#FFE500"))
+        self.assertEqual(box_style.split(",")[6], captions.ass_color("#FFE500"))
+        self.assertIn(r"\1a&HFF&\3a&HFF&\4a&HFF&", wordbox)
+        self.assertIn(r"\1a&HFF&\3a&H00&\4a&H00&", wordbox)
+        self.assertIn("Dialogue: 0,", wordbox)
+        self.assertIn("Dialogue: 1,", wordbox)
 
     def test_chunks_never_cross_phrase_break(self):
         chs = captions.chunk(captions.mark_breaks(self.words), 3)
@@ -74,10 +105,10 @@ class TestCaptions(unittest.TestCase):
 
 
 class TestPlanner(unittest.TestCase):
-    def _prompt(self, voice_gender="", mode="ai_mix"):
+    def _prompt(self, voice_gender="", mode="ai_mix", voice_style=""):
         return planner._script_prompt(brief="", channel="", lang="hi", caption_script="roman", duration=10,
                                       frame_times=[], transcript="", mode=mode, user_script="",
-                                      voice_gender=voice_gender)
+                                      voice_gender=voice_gender, voice_style=voice_style)
 
     def test_script_prompt_uses_narrator_gender_grammar(self):
         female = self._prompt("Female")
@@ -91,6 +122,15 @@ class TestPlanner(unittest.TestCase):
         for prompt in (self._prompt(), self._prompt("Female", mode="original")):
             self.assertNotIn("rahi hoon", prompt)
             self.assertNotIn("raha hoon", prompt)
+
+    def test_script_prompt_uses_non_casual_narration_style(self):
+        cricket = self._prompt("Female", voice_style="cricket")
+        self.assertIn("Narration style: Excited live cricket-commentary energy:", cricket)
+        self.assertIn("Keep every fact rule above.", cricket)
+        self.assertIn("rahi hoon", cricket)
+        for prompt in (self._prompt(voice_style="casual"), self._prompt(voice_style=""),
+                       self._prompt(mode="original", voice_style="cricket")):
+            self.assertNotIn("Narration style:", prompt)
 
     def test_validate_script_repairs_order_and_bounds(self):
         out = planner.validate_script({"lines": [
@@ -207,8 +247,10 @@ class TestPlannerFallback(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as work_dir, patch.object(
                 pipeline.tts, "speak", return_value=(np.zeros(pipeline.tts.SR // 2), "test")) as speak:
             voiceover = await pipeline.build_voiceover(plan["lines"], "voice", "en-us", 4,
-                                                      os.path.join(work_dir, "voiceover.wav"), preserve_final_cta=False)
+                                                      os.path.join(work_dir, "voiceover.wav"), preserve_final_cta=False,
+                                                      base_speed=1.12)
         self.assertEqual([call.args[0] for call in speak.await_args_list], ["Go!", "Turn left."])
+        self.assertEqual(speak.await_args_list[0].args[3], 1.12)
         self.assertEqual([line["tts"] for line in voiceover["lines"]], ["Go!", "Turn left."])
         self.assertEqual(voiceover["dropped"], 0)
 
@@ -268,6 +310,63 @@ class TestOptions(unittest.TestCase):
         self.assertTrue(options.voice_ok_for("hm_omega", "hi"))
         self.assertFalse(options.voice_ok_for("hm_omega", "ta"))
         self.assertTrue(options.voice_ok_for("af_heart", "en-in"))
+
+    def test_voice_style_catalog(self):
+        self.assertEqual(len(options.VOICE_STYLES), 8)
+        self.assertEqual(set(options.VOICE_STYLE_BY_ID), {
+            "casual", "witty", "documentary", "cricket", "shayari", "villain", "western", "hype"})
+        self.assertTrue(all(style.get("tier") in ("basic", "standard", "all") and style.get("prompt")
+                            for style in options.VOICE_STYLES))
+
+
+class TestAudioProcessing(unittest.TestCase):
+    def test_cleanup_filter_is_limited_to_original_audio(self):
+        for mode, has_orig, has_vo, expected in (
+                ("ai_mix", True, True, True), ("original", True, False, True),
+                ("ai_replace", True, True, False)):
+            graph, _ = render._audio_chain(mode, has_orig, has_vo, cleanup=True)
+            if expected:
+                self.assertIn("highpass=f=80", graph)
+                self.assertIn("lowpass=f=12000", graph)
+                self.assertIn("afftdn=nr=12:nf=-30:tn=1", graph)
+            else:
+                self.assertNotIn("afftdn", graph)
+
+
+@unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg is required for silence-cut tests")
+class TestSilenceCut(unittest.TestCase):
+    def _clip(self, path, with_silence):
+        ffmpeg = shutil.which("ffmpeg")
+        cmd = [ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i",
+               "color=c=black:s=320x240:r=25:d=4"]
+        if with_silence:
+            cmd += ["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=1",
+                    "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono:d=2",
+                    "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=1",
+                    "-filter_complex", "[1:a][2:a][3:a]concat=n=3:v=0:a=1[a]",
+                    "-map", "0:v:0", "-map", "[a]"]
+        else:
+            cmd += ["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=4",
+                    "-map", "0:v:0", "-map", "1:a:0"]
+        cmd += ["-t", "4", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", path]
+        subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+    def test_cuts_long_silence_and_keeps_short_or_no_audio_unchanged(self):
+        with tempfile.TemporaryDirectory() as work_dir:
+            source = os.path.join(work_dir, "pauses.mp4")
+            cut = os.path.join(work_dir, "cut.mp4")
+            self._clip(source, True)
+            self.assertEqual(render.probe(source)["has_audio"], True)
+            cut_path = render.cut_silence(source, cut, render.probe(source))
+            self.assertEqual(cut_path, cut)
+            self.assertAlmostEqual(render.probe(cut)["duration"], 2.3, delta=0.4)
+
+            clean = os.path.join(work_dir, "clean.mp4")
+            self._clip(clean, False)
+            self.assertIsNone(render.cut_silence(clean, os.path.join(work_dir, "clean-cut.mp4"),
+                                                 render.probe(clean)))
+            self.assertIsNone(render.cut_silence(source, cut, {
+                "duration": 4, "has_audio": False, "width": 320, "height": 240}))
 
 
 class _GeminiResponse:
@@ -375,6 +474,7 @@ class TestEditorRoutes(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         body = r.json()
         self.assertTrue(body["voices"])
+        self.assertEqual(len(body["voice_styles"]), 8)
         self.assertEqual(body["quota"]["limit"], routes_editor.DAILY_LIMIT)
 
     def test_requires_site_origin(self):
@@ -382,11 +482,30 @@ class TestEditorRoutes(unittest.TestCase):
         self.assertEqual(r.status_code, 403)
 
     def test_validation_errors(self):
-        self.assertEqual(self._post(files=False).status_code, 400)
-        self.assertEqual(self._post(_form(language="xx")).status_code, 400)
-        self.assertEqual(self._post(_form(voice="ta-IN-PallaviNeural")).status_code, 400)
+        with patch.object(routes_editor, "rate_limit", return_value=(True, 9)):
+            self.assertEqual(self._post(files=False).status_code, 400)
+            self.assertEqual(self._post(_form(language="xx")).status_code, 400)
+            self.assertEqual(self._post(_form(voice="ta-IN-PallaviNeural")).status_code, 400)
+            self.assertEqual(self._post(_form(voice_style="unknown")).status_code, 400)
+        self.assertEqual(routes_editor._settings_from_form(_form(voice_style="unknown"))[1],
+                         "Unsupported voice style.")
         r = self.client.post("/api/editor/jobs", json={"a": 1})
         self.assertEqual(r.status_code, 400)
+
+    def test_voice_style_defaults_and_original_mode_disables_it(self):
+        settings, error = routes_editor._settings_from_form(_form())
+        self.assertFalse(error)
+        self.assertEqual(settings["voice_style"], "casual")
+        settings, error = routes_editor._settings_from_form(_form(mode="original", voice_style="hype"))
+        self.assertFalse(error)
+        self.assertIsNone(settings["voice_style"])
+        settings, error = routes_editor._settings_from_form(
+            _form(audio_cleanup="1", silence_cut="1"))
+        self.assertFalse(error)
+        self.assertTrue(settings["audio_cleanup"] and settings["silence_cut"])
+        settings, error = routes_editor._settings_from_form(_form())
+        self.assertFalse(error)
+        self.assertFalse(settings["audio_cleanup"] or settings["silence_cut"])
 
     @patch.object(routes_editor.pipeline, "start")
     def test_credits_debit_once_and_refund_on_failure(self, start):

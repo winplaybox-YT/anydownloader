@@ -287,6 +287,65 @@ def test_entitlements_quote_and_owner_only_admin(account):
         assert client.post("/api/admin/billing/" + tab, json={}).status_code == 403
 
 
+def test_editor_feature_tiers_gate_styles_and_audio_features(account):
+    free = {"plan": "free", "credits": 100, "max_resolution": 720}
+    starter = {"plan": "plan1", "credits": 100, "max_resolution": 720}
+    creator = {"plan": "plan2", "credits": 100, "max_resolution": 1080}
+    day_pass = {"plan": "day_pass", "credits": 100, "max_resolution": 1080}
+
+    assert entitlements.editor_feature_tier(free) == "basic"
+    assert entitlements.editor_feature_tier(starter) == "standard"
+    assert entitlements.editor_feature_tier({"plan": "free", "entitlement": {"id": "v2_creator"}}) == "all"
+    assert entitlements.editor_feature_tier({"plan": "free", "entitlement": {"unlimited": True}}) == "all"
+
+    quote = calculate_quote({"mode": "original", "caption_style": "neon", "overlays": False}, free)
+    assert not quote["can_render"]
+    assert quote["reason"] == "Upgrade to Starter or above to use the Neon Glow caption style."
+    assert quote["feature_tier"] == "basic"
+    assert calculate_quote({"mode": "original", "caption_style": "neon", "overlays": False}, starter)["can_render"]
+
+    quote = calculate_quote({"mode": "ai_mix", "voice_style": "cricket", "overlays": False}, starter)
+    assert not quote["can_render"]
+    assert quote["reason"] == "Upgrade to Creator or above to use the Cricket voice style."
+    assert calculate_quote({"mode": "ai_mix", "voice_style": "cricket", "overlays": False}, creator)["can_render"]
+    assert calculate_quote({"mode": "ai_mix", "voice_style": "cricket", "overlays": False}, day_pass)["can_render"]
+
+    quote = calculate_quote({"mode": "original", "audio_cleanup": True, "overlays": False}, free)
+    assert not quote["can_render"]
+    assert quote["reason"] == "Upgrade to Starter or above to use audio cleanup and silence cut."
+    clean_quote = calculate_quote({"mode": "original", "audio_cleanup": True, "overlays": False}, starter)
+    plain_quote = calculate_quote({"mode": "original", "overlays": False}, starter)
+    assert clean_quote["can_render"]
+    assert clean_quote["total_cost"] == plain_quote["total_cost"] + 1
+    assert next(item for item in clean_quote["breakdown"] if item["key"] == "audio_cleanup")["credits"] == 1
+    replaced = calculate_quote({"mode": "ai_replace", "audio_cleanup": True, "overlays": False}, starter)
+    assert next(item for item in replaced["breakdown"] if item["key"] == "audio_cleanup")["credits"] == 0
+
+    owner = {"plan": "free", "credits": 0, "max_resolution": 4320,
+             "entitlement": {"unlimited": True}}
+    quote = calculate_quote({"mode": "ai_mix", "caption_style": "neon", "voice_style": "cricket",
+                             "audio_cleanup": True, "silence_cut": True}, owner)
+    assert quote["can_render"] and quote["feature_tier"] == "all"
+
+
+def test_unapplied_silence_cut_credit_is_refunded_once(account):
+    assert checkout.apply(event(intent(account, "v2_pack_20"), "pack"), mock=True)["ok"]
+    job_id = "unapplied-silence-cut"
+    assert auth.deduct_credit_for_job(account, cost=1, job_id=job_id)
+    job = {
+        "id": job_id,
+        "status": "done",
+        "billing": {"entity_type": "user", "entity_id": account["user_id"],
+                    "silence_cut_cost": 1, "audio_cleanup_cost": 0},
+        "result": {"llm": "provider:model", "silence_cut_applied": False, "audio_cleanup_applied": True},
+    }
+    assert balance() == 19
+    pipeline.refund_unapplied_audio_features(job)
+    assert balance() == 20
+    pipeline.refund_unapplied_audio_features(job)
+    assert balance() == 20
+
+
 def test_billing_users_get_includes_plan_options_and_expiry_fields(account, monkeypatch):
     response = owner_billing_client(monkeypatch, account).get("/api/admin/billing/users")
     assert response.status_code == 200
