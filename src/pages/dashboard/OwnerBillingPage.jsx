@@ -34,6 +34,31 @@ function OfferForm({ record, save }) {
   </form>;
 }
 
+function UserPlanForm({ row, plans, save }) {
+  return <form className="grid gap-3 border-t border-[var(--border)] pt-3 sm:grid-cols-2" onSubmit={event => {
+    event.preventDefault();
+    const f = new FormData(event.currentTarget);
+    const days = f.get('days');
+    save({
+      action: 'set_plan',
+      user: row.id,
+      plan: f.get('plan'),
+      days: days ? Number(days) : null,
+      grant_credits: f.has('grant_credits'),
+      reason: f.get('reason'),
+    });
+  }}>
+    <label>Plan<select className={field} name="plan" defaultValue={row.plan} required>
+      {plans.map(plan => <option key={plan.id} value={plan.id}>{plan.name} ({plan.id})</option>)}
+    </select></label>
+    <label>Days<input className={field} name="days" type="number" min="1" max="3650" placeholder="No expiry" /></label>
+    <label className="flex items-center gap-2"><input name="grant_credits" type="checkbox" defaultChecked />
+      Also add this plan&apos;s credits</label>
+    <label className="sm:col-span-2">Reason<input className={field} name="reason" minLength="4" maxLength="180" required /></label>
+    <div><button className={button}>Save plan</button></div>
+  </form>;
+}
+
 export default function OwnerBillingPage() {
   return <OwnerBillingSession key={useSessionRevision()} />;
 }
@@ -51,7 +76,7 @@ function OwnerBillingSession() {
 
   useEffect(() => {
     let active = true;
-    billingRequest(path + query).then(data => { if (active) setState({ tab, rows: data.rows }); })
+    billingRequest(path + query).then(data => { if (active) setState({ tab, rows: data.rows, plans: data.plans || [] }); })
       .catch(error => { if (active) setState({ tab, error }); });
     return () => { active = false; };
   }, [path, query, tab]);
@@ -61,12 +86,13 @@ function OwnerBillingSession() {
     try {
       await billingRequest(path, body);
       const data = await billingRequest(path + query);
-      setState({ tab, rows: data.rows }); setNotice('Saved.'); setEditing('');
+      setState({ tab, rows: data.rows, plans: data.plans || [] }); setNotice('Saved.'); setEditing('');
     } catch (error) { setSaveError(error.message); }
   }
 
   const ready = state.tab === tab;
   const rows = ready ? state.rows : null;
+  const plans = ready ? state.plans || [] : [];
   return <div className="mx-auto max-w-6xl space-y-5 px-4 py-8">
     <header><p className="text-sm font-bold uppercase tracking-wider text-[var(--accent)]">Verified owner</p>
       <h1 className="text-3xl font-black">Billing operations</h1></header>
@@ -102,7 +128,19 @@ function OwnerBillingSession() {
           <label className="block">Credits<input className={field} name="amount" type="number" min="1" max="100000" required /></label>
           <label className="block">Reason<input className={field} name="reason" minLength="4" maxLength="180" required /></label><button className={button}>Grant credits</button>
         </form>
-        {rows.map(row => <p key={row.id} className={card}>{row.email} · {row.plan} · {row.credits} credits</p>)}
+        {rows.map(row => {
+          const pass = ['day_pass', 'daypass'].includes((row.plan || '').toLowerCase());
+          const until = row.plan_admin_expires_at != null ? row.plan_admin_expires_at : (pass ? row.plan_renews_at : null);
+          return <section key={row.id} className={`${card} space-y-3`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p>{row.email} · {row.plan} · {row.credits} credits{until ? ` · until ${date(until)}` : ''}</p>
+              <button type="button" className={secondary} onClick={() => setEditing(editing === row.id ? '' : row.id)}>
+                {editing === row.id ? 'Cancel' : 'Change plan'}
+              </button>
+            </div>
+            {editing === row.id && <UserPlanForm row={row} plans={plans} save={save} />}
+          </section>;
+        })}
       </>}
       {tab === 'payments' && rows.map(row => <p key={row.payment_id} className={card}>
         {date(row.created_at)} · {row.plan_id} · {amount(row.amount_minor, row.currency || 'INR')} · {row.status}</p>)}

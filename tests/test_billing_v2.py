@@ -49,6 +49,12 @@ def balance():
         return conn.execute("SELECT credits FROM users WHERE id='v2-user'").fetchone()["credits"]
 
 
+def owner_billing_client(monkeypatch, account):
+    identity = dict(account, email="sagarsuthar530@gmail.com", email_verified=True)
+    monkeypatch.setattr(auth, "resolve_request_identity", lambda *args, **kwargs: identity)
+    return TestClient(Starlette(routes=routes_admin_ops))
+
+
 def test_mock_checkout_confirmation_works_with_origin_middleware(account, monkeypatch):
     ref = intent(account, "v2_pack_5")
     client = TestClient(app, follow_redirects=False)
@@ -279,3 +285,96 @@ def test_entitlements_quote_and_owner_only_admin(account):
     for tab in ("plans", "payments", "users", "voices", "audit"):
         assert client.get("/api/admin/billing/" + tab).status_code == 403
         assert client.post("/api/admin/billing/" + tab, json={}).status_code == 403
+
+
+def test_billing_users_get_includes_plan_options_and_expiry_fields(account, monkeypatch):
+    response = owner_billing_client(monkeypatch, account).get("/api/admin/billing/users")
+    assert response.status_code == 200
+    body = response.json()
+    assert {"free", "plan2"} <= {plan["id"] for plan in body["plans"]}
+    assert not any(plan["id"].startswith("pack") for plan in body["plans"])
+    assert {"id", "email", "username", "plan", "credits", "plan_status",
+            "plan_renews_at", "plan_admin_expires_at"} <= set(body["rows"][0])
+
+
+def test_owner_sets_plan_with_expiry_credits_and_audit(account, monkeypatch):
+    client = owner_billing_client(monkeypatch, account)
+    initial = balance()
+    started = time.time()
+    response = client.post("/api/admin/billing/users", json={
+        "action": "set_plan", "user": "v2-user", "plan": "plan2", "days": 30,
+        "grant_credits": True, "reason": "customer upgrade",
+    })
+    assert response.status_code == 200, response.text
+    with auth._connect() as conn:
+        user = conn.execute("SELECT plan, plan_status, plan_admin_expires_at, credits FROM users WHERE id='v2-user'").fetchone()
+        audit = conn.execute("SELECT action, target FROM ovd_billing_audit WHERE action='plan_change'").fetchone()
+    assert user["plan"] == "plan2" and user["plan_status"] == "active"
+    assert abs(user["plan_admin_expires_at"] - (started + 30 * 86400)) < 2
+    assert user["credits"] == initial + auth.get_plan("plan2")["credits"]
+    assert audit["action"] == "plan_change"
+    assert audit["target"] == "v2-user: free -> plan2 (30 days, credits +75) customer upgrade"
+
+
+def test_owner_free_plan_clears_admin_expiry(account, monkeypatch):
+    with auth._connect(immediate=True) as conn:
+        conn.execute("UPDATE users SET plan='plan2', plan_admin_expires_at=? WHERE id='v2-user'",
+                     (time.time() + 86400,))
+    response = owner_billing_client(monkeypatch, account).post("/api/admin/billing/users", json={
+        "action": "set_plan", "user": "v2-user", "plan": "free", "days": None,
+        "grant_credits": False, "reason": "return to free",
+    })
+    assert response.status_code == 200, response.text
+    with auth._connect() as conn:
+        user = conn.execute("SELECT plan, plan_status, plan_admin_expires_at FROM users WHERE id='v2-user'").fetchone()
+    assert tuple(user) == ("free", "active", None)
+
+
+def test_owner_day_pass_uses_its_default_renewal(account, monkeypatch):
+    started = time.time()
+    response = owner_billing_client(monkeypatch, account).post("/api/admin/billing/users", json={
+        "action": "set_plan", "user": "v2-user", "plan": "day_pass", "days": None,
+        "grant_credits": False, "reason": "temporary pass",
+    })
+    assert response.status_code == 200, response.text
+    with auth._connect() as conn:
+        user = conn.execute("SELECT plan, plan_status, plan_renews_at, plan_admin_expires_at FROM users WHERE id='v2-user'").fetchone()
+    assert user["plan"] == "day_pass" and user["plan_status"] == "active"
+    assert abs(user["plan_renews_at"] - (started + auth.DAY_PASS_SECONDS)) < 2
+    assert user["plan_admin_expires_at"] is None
+
+
+@pytest.mark.parametrize("plan_id", ["unknown_plan", "pack_100"])
+def test_owner_set_plan_rejects_unknown_and_pack_plans(account, monkeypatch, plan_id):
+    response = owner_billing_client(monkeypatch, account).post("/api/admin/billing/users", json={
+        "action": "set_plan", "user": "v2-user", "plan": plan_id, "days": 30,
+        "grant_credits": False, "reason": "invalid plan",
+    })
+    assert response.status_code == 400
+
+
+def test_non_owner_cannot_access_billing_admin(account, monkeypatch):
+    identity = dict(account, email="visitor@example.test", email_verified=True)
+    monkeypatch.setattr(auth, "resolve_request_identity", lambda *args, **kwargs: identity)
+    response = TestClient(Starlette(routes=routes_admin_ops)).get("/api/admin/billing/users")
+    assert response.status_code == 403
+
+
+def test_users_post_without_action_still_grants_credits(account, monkeypatch):
+    response = owner_billing_client(monkeypatch, account).post("/api/admin/billing/users", json={
+        "user": "v2-user", "amount": 11, "reason": "support grant",
+    })
+    assert response.status_code == 200, response.text
+    assert balance() == 11
+
+
+def test_expired_admin_plan_reverts_on_identity_load(account):
+    token = auth.issue_session_jwt(account)
+    with auth._connect(immediate=True) as conn:
+        conn.execute("""UPDATE users SET plan='plan2', plan_status='active', plan_admin_expires_at=?,
+                        last_daily_reset=? WHERE id='v2-user'""", (time.time() - 1, time.time()))
+    identity = auth.get_user_from_jwt(token)
+    assert identity["plan"] == "free" and identity["plan_status"] == "expired"
+    with auth._connect() as conn:
+        user = conn.execute("SELECT plan, plan_status, plan_admin_expires_at FROM users WHERE id='v2-user'").fetchone()
+    assert tuple(user) == ("free", "expired", None)

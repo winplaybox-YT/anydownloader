@@ -196,7 +196,8 @@ def _init_db(force: bool = False) -> None:
             """)
             for ddl in ("password_hash TEXT", "dodo_subscription_id TEXT", "username TEXT", "google_sub TEXT",
                         "email_verified INTEGER DEFAULT 0", "session_version INTEGER DEFAULT 1",
-                        "plan_status TEXT DEFAULT 'active'", "plan_renews_at REAL", "is_disabled INTEGER DEFAULT 0"):
+                        "plan_status TEXT DEFAULT 'active'", "plan_renews_at REAL", "plan_admin_expires_at REAL",
+                        "is_disabled INTEGER DEFAULT 0"):
                 _add_column(conn, "users", ddl)
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS guest_sessions (
@@ -599,6 +600,11 @@ def _free_user_daily_topup(conn: sqlite3.Connection, u: Dict[str, Any]) -> None:
     if plan_kind(plan) == "pass" and u.get("plan_renews_at") and float(u["plan_renews_at"]) < now:
         conn.execute("UPDATE users SET plan = 'free', plan_status = 'expired', updated_at = ? WHERE id = ?", (now, u["id"]))
         u["plan"], u["plan_status"] = "free", "expired"
+        plan = "free"
+    if u.get("plan_admin_expires_at") is not None and float(u["plan_admin_expires_at"]) < now:
+        conn.execute("""UPDATE users SET plan = 'free', plan_status = 'expired',
+                        plan_admin_expires_at = NULL, updated_at = ? WHERE id = ?""", (now, u["id"]))
+        u["plan"], u["plan_status"], u["plan_admin_expires_at"] = "free", "expired", None
         plan = "free"
     if plan.endswith("_yearly"):
         g = conn.execute("""SELECT payment_id, credits, created_at FROM payment_grants
