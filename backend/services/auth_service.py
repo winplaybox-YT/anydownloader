@@ -605,8 +605,10 @@ def _free_user_daily_topup(conn: sqlite3.Connection, u: Dict[str, Any]) -> None:
     if u.get("plan_admin_expires_at") is not None and float(u["plan_admin_expires_at"]) < now:
         subscription = None
         if u.get("dodo_subscription_id"):
-            subscription = conn.execute("""SELECT plan_id FROM subscriptions
-                WHERE subscription_id = ? AND status NOT IN ('cancelled', 'expired', 'failed')""",
+            subscription = conn.execute("""SELECT s.plan_id FROM subscriptions s
+                WHERE s.subscription_id = ? AND s.status = 'active'
+                AND COALESCE((SELECT g.status FROM payment_grants g WHERE g.subscription_id = s.subscription_id
+                              ORDER BY g.created_at DESC LIMIT 1), 'granted') NOT LIKE 'reversed:%'""",
                                         (u["dodo_subscription_id"],)).fetchone()
         paid_plan = subscription["plan_id"] if subscription and plan_kind(subscription["plan_id"]) == "subscription" else None
         restored_plan, restored_status = (paid_plan, "active") if paid_plan else ("free", "expired")
