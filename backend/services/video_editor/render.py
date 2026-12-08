@@ -189,7 +189,7 @@ def cut_silence(src_path: str, out_path: str, info: Dict[str, Any]) -> Optional[
         if round(end * 30) > round(start * 30)
     ]
     kept_duration = sum(end - start for start, end in segments)
-    if removed < 0.5 or kept_duration < max(1.0, duration * 0.25):
+    if removed < 0.5 or kept_duration < 1.0:
         return None
 
     keep = "+".join(f"gte(t\\,{start:.4f})*lt(t\\,{end:.4f})" for start, end in segments)

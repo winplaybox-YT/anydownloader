@@ -394,6 +394,18 @@ class TestSilenceCut(unittest.TestCase):
                 "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", path]
         subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
+    def _speech_light_clip(self, path):
+        ffmpeg = shutil.which("ffmpeg")
+        subprocess.run([
+            ffmpeg, "-v", "error", "-y",
+            "-f", "lavfi", "-i", "color=c=black:s=320x240:r=25:d=12",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1.5",
+            "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=10.5",
+            "-filter_complex", "[1:a][2:a]concat=n=2:v=0:a=1[a]",
+            "-map", "0:v:0", "-map", "[a]", "-t", "12",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", path,
+        ], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
     def _streams(self, path):
         ffprobe = shutil.which("ffprobe")
         result = subprocess.run([
@@ -463,6 +475,15 @@ class TestSilenceCut(unittest.TestCase):
             self.assertEqual(render.cut_silence(source, cut, render.probe(source)), cut)
             streams = self._streams(cut)
             self.assertLess(abs(streams["audio"]["duration"] - streams["video"]["duration"]), 0.05)
+
+    def test_keeps_speech_light_clip_with_short_remainder(self):
+        with tempfile.TemporaryDirectory() as work_dir:
+            source = os.path.join(work_dir, "speech-light.mp4")
+            cut = os.path.join(work_dir, "speech-light-cut.mp4")
+            self._speech_light_clip(source)
+
+            self.assertEqual(render.cut_silence(source, cut, render.probe(source)), cut)
+            self.assertAlmostEqual(render.probe(cut)["duration"], 1.8, delta=0.2)
 
 
 class _GeminiResponse:
