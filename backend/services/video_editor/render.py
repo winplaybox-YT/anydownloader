@@ -187,11 +187,17 @@ def cut_silence(src_path: str, out_path: str, info: Dict[str, Any]) -> Optional[
     if removed < 0.5 or kept_duration < max(1.0, duration * 0.25):
         return None
 
-    filters = []
+    segment_count = len(segments)
+    video_inputs = "".join(f"[vsrc{index}]" for index in range(segment_count))
+    audio_inputs = "".join(f"[asrc{index}]" for index in range(segment_count))
+    filters = [
+        f"[0:v:0]split={segment_count}{video_inputs}",
+        f"[0:a:0]aresample=async=1:first_pts=0,asplit={segment_count}{audio_inputs}",
+    ]
     concat_inputs = []
     for index, (start, end) in enumerate(segments):
-        filters.append(f"[0:v:0]trim=start={start:.3f}:end={end:.3f},setpts=PTS-STARTPTS[v{index}]")
-        filters.append(f"[0:a:0]atrim=start={start:.3f}:end={end:.3f},asetpts=PTS-STARTPTS[a{index}]")
+        filters.append(f"[vsrc{index}]trim=start={start:.3f}:end={end:.3f},setpts=PTS-STARTPTS[v{index}]")
+        filters.append(f"[asrc{index}]atrim=start={start:.3f}:end={end:.3f},asetpts=PTS-STARTPTS[a{index}]")
         concat_inputs.extend((f"[v{index}]", f"[a{index}]"))
     filters.append(f"{''.join(concat_inputs)}concat=n={len(segments)}:v=1:a=1[outv][outa]")
     graph = ";".join(filters)

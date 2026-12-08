@@ -1,4 +1,5 @@
 import base64
+import json
 import os
 import shutil
 import subprocess
@@ -359,6 +360,37 @@ class TestSilenceCut(unittest.TestCase):
         cmd += ["-t", "4", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", path]
         subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
+    def _late_audio_clip(self, path):
+        ffmpeg = shutil.which("ffmpeg")
+        audio_path = path + ".wav"
+        subprocess.run([
+            ffmpeg, "-v", "error", "-y",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=1",
+            "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono:d=2",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=1",
+            "-filter_complex", "[0:a][1:a][2:a]concat=n=3:v=0:a=1[a]",
+            "-map", "[a]", "-c:a", "pcm_s16le", audio_path,
+        ], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        subprocess.run([
+            ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i",
+            "color=c=black:s=320x240:r=25:d=4", "-itsoffset", "0.5", "-i", audio_path,
+            "-map", "0:v:0", "-map", "1:a:0", "-t", "4",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", path,
+        ], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+    def _streams(self, path):
+        ffprobe = shutil.which("ffprobe")
+        result = subprocess.run([
+            ffprobe, "-v", "error", "-show_entries", "stream=codec_type,start_time,duration",
+            "-of", "json", path,
+        ], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        return {
+            stream["codec_type"]: {
+                key: float(stream[key]) for key in ("start_time", "duration") if key in stream
+            }
+            for stream in json.loads(result.stdout)["streams"]
+        }
+
     def test_cuts_long_silence_and_keeps_short_or_no_audio_unchanged(self):
         with tempfile.TemporaryDirectory() as work_dir:
             source = os.path.join(work_dir, "pauses.mp4")
@@ -381,6 +413,20 @@ class TestSilenceCut(unittest.TestCase):
             self.assertTrue(render.probe(silent)["has_audio"])
             self.assertIsNone(render.cut_silence(silent, os.path.join(work_dir, "silent-cut.mp4"),
                                                  render.probe(silent)))
+
+    def test_late_audio_stays_in_sync_after_silence_cut(self):
+        with tempfile.TemporaryDirectory() as work_dir:
+            source = os.path.join(work_dir, "late-audio.mp4")
+            cut = os.path.join(work_dir, "late-audio-cut.mp4")
+            self._late_audio_clip(source)
+            original_streams = self._streams(source)
+            self.assertAlmostEqual(original_streams["audio"]["start_time"]
+                                   - original_streams["video"]["start_time"], 0.5, delta=0.05)
+
+            self.assertEqual(render.cut_silence(source, cut, render.probe(source)), cut)
+            streams = self._streams(cut)
+            self.assertLess(abs(streams["audio"]["start_time"] - streams["video"]["start_time"]), 0.05)
+            self.assertLess(abs(streams["audio"]["duration"] - streams["video"]["duration"]), 0.15)
 
 
 class _GeminiResponse:
