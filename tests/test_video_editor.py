@@ -340,11 +340,14 @@ class TestAudioProcessing(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg is required for silence-cut tests")
 class TestSilenceCut(unittest.TestCase):
-    def _clip(self, path, with_silence):
+    def _clip(self, path, with_silence, silent=False):
         ffmpeg = shutil.which("ffmpeg")
         cmd = [ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i",
                "color=c=black:s=320x240:r=25:d=4"]
-        if with_silence:
+        if silent:
+            cmd += ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono:d=4",
+                    "-map", "0:v:0", "-map", "1:a:0"]
+        elif with_silence:
             cmd += ["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=1",
                     "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono:d=2",
                     "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=1",
@@ -372,6 +375,12 @@ class TestSilenceCut(unittest.TestCase):
                                                  render.probe(clean)))
             self.assertIsNone(render.cut_silence(source, cut, {
                 "duration": 4, "has_audio": False, "width": 320, "height": 240}))
+
+            silent = os.path.join(work_dir, "silent.mp4")
+            self._clip(silent, False, silent=True)
+            self.assertTrue(render.probe(silent)["has_audio"])
+            self.assertIsNone(render.cut_silence(silent, os.path.join(work_dir, "silent-cut.mp4"),
+                                                 render.probe(silent)))
 
 
 class _GeminiResponse:

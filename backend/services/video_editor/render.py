@@ -183,7 +183,8 @@ def cut_silence(src_path: str, out_path: str, info: Dict[str, Any]) -> Optional[
         cursor = end
     if cursor < duration:
         segments.append((cursor, duration))
-    if removed < 0.5 or not segments:
+    kept_duration = sum(end - start for start, end in segments)
+    if removed < 0.5 or kept_duration < max(1.0, duration * 0.25):
         return None
 
     filters = []
