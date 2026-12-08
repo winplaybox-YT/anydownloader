@@ -378,6 +378,22 @@ class TestSilenceCut(unittest.TestCase):
             "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", path,
         ], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
+    def _multi_pause_clip(self, path):
+        ffmpeg = shutil.which("ffmpeg")
+        cmd = [ffmpeg, "-v", "error", "-y", "-f", "lavfi", "-i",
+               "color=c=black:s=320x240:r=25:d=11"]
+        audio_inputs = []
+        for index in range(9):
+            duration = 1.5 if index % 2 else 1
+            source = (f"anullsrc=r=48000:cl=mono:d={duration}" if index % 2
+                      else f"sine=frequency=440:sample_rate=48000:duration={duration}")
+            cmd += ["-f", "lavfi", "-i", source]
+            audio_inputs.append(f"[{index + 1}:a]")
+        cmd += ["-filter_complex", f"{''.join(audio_inputs)}concat=n=9:v=0:a=1[a]",
+                "-map", "0:v:0", "-map", "[a]", "-t", "11",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", path]
+        subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
     def _streams(self, path):
         ffprobe = shutil.which("ffprobe")
         result = subprocess.run([
@@ -405,8 +421,9 @@ class TestSilenceCut(unittest.TestCase):
             self.assertNotIn("split", graph)
             self.assertNotIn("concat", graph)
             self.assertIn("fps=30,select=", graph)
-            self.assertIn(r"between(t\,", graph)
-            self.assertIn("aresample=async=1:first_pts=0,aselect=", graph)
+            self.assertIn(r"gte(t\,", graph)
+            self.assertIn(r"*lt(t\,", graph)
+            self.assertIn("aresample=48000:async=1:first_pts=0,asetnsamples=n=1600:p=1,aselect=", graph)
             self.assertEqual(cut_path, cut)
             self.assertAlmostEqual(render.probe(cut)["duration"], 2.3, delta=0.4)
 
@@ -436,6 +453,16 @@ class TestSilenceCut(unittest.TestCase):
             streams = self._streams(cut)
             self.assertLess(abs(streams["audio"]["start_time"] - streams["video"]["start_time"]), 0.05)
             self.assertLess(abs(streams["audio"]["duration"] - streams["video"]["duration"]), 0.15)
+
+    def test_multiple_pause_audio_and_video_durations_stay_aligned(self):
+        with tempfile.TemporaryDirectory() as work_dir:
+            source = os.path.join(work_dir, "multiple-pauses.mp4")
+            cut = os.path.join(work_dir, "multiple-pauses-cut.mp4")
+            self._multi_pause_clip(source)
+
+            self.assertEqual(render.cut_silence(source, cut, render.probe(source)), cut)
+            streams = self._streams(cut)
+            self.assertLess(abs(streams["audio"]["duration"] - streams["video"]["duration"]), 0.05)
 
 
 class _GeminiResponse:

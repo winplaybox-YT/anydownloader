@@ -183,14 +183,20 @@ def cut_silence(src_path: str, out_path: str, info: Dict[str, Any]) -> Optional[
         cursor = end
     if cursor < duration:
         segments.append((cursor, duration))
+    segments = [
+        (round(start * 30) / 30, round(end * 30) / 30)
+        for start, end in segments
+        if round(end * 30) > round(start * 30)
+    ]
     kept_duration = sum(end - start for start, end in segments)
     if removed < 0.5 or kept_duration < max(1.0, duration * 0.25):
         return None
 
-    keep = "+".join(f"between(t\\,{start:.3f}\\,{end:.3f})" for start, end in segments)
+    keep = "+".join(f"gte(t\\,{start:.4f})*lt(t\\,{end:.4f})" for start, end in segments)
     filters = [
         f"[0:v:0]fps=30,select='{keep}',setpts=N/FRAME_RATE/TB[outv]",
-        f"[0:a:0]aresample=async=1:first_pts=0,aselect='{keep}',asetpts=N/SR/TB[outa]",
+        f"[0:a:0]aresample=48000:async=1:first_pts=0,asetnsamples=n=1600:p=1,"
+        f"aselect='{keep}',asetpts=N/SR/TB[outa]",
     ]
     graph = ";".join(filters)
     try:
