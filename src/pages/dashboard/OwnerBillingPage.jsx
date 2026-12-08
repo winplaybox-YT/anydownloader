@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useParams } from 'react-router-dom';
 import { amount, billingRequest, button, card, date, field, secondary } from '../../components/billing/api.js';
 import useSessionRevision from '../../components/billing/useSessionRevision.js';
@@ -7,7 +7,7 @@ const tabs = { plans: 'Plans & prices', users: 'Users & credit grants', payments
 const newOffer = { id: '', name: '', cadence: 'monthly', active: true, price_inr_minor: 0, price_usd_minor: 0,
   credits: 1, max_res: 720, max_duration: 60, voices_tier: 'standard', product_inr: '', product_usd: '' };
 
-function OfferForm({ record, save }) {
+function OfferForm({ record, save, saving }) {
   const submit = event => {
     event.preventDefault();
     const f = new FormData(event.currentTarget);
@@ -30,11 +30,11 @@ function OfferForm({ record, save }) {
     </div>
     <label className="block"><input type="checkbox" name="active" defaultChecked={record.active} /> Visible in catalogue</label>
     <p className="text-sm text-[var(--text-muted)]">Match the provider price before publishing. Changes apply to new checkouts only.</p>
-    <button className={button}>Save new version</button>
+    <button className={button} disabled={saving}>{saving ? 'Saving…' : 'Save new version'}</button>
   </form>;
 }
 
-function UserPlanForm({ row, plans, save }) {
+function UserPlanForm({ row, plans, save, saving }) {
   return <form className="grid gap-3 border-t border-[var(--border)] pt-3 sm:grid-cols-2" onSubmit={event => {
     event.preventDefault();
     const f = new FormData(event.currentTarget);
@@ -55,7 +55,7 @@ function UserPlanForm({ row, plans, save }) {
     <label className="flex items-center gap-2"><input name="grant_credits" type="checkbox" defaultChecked />
       Also add this plan&apos;s credits</label>
     <label className="sm:col-span-2">Reason<input className={field} name="reason" minLength="4" maxLength="180" required /></label>
-    <div><button className={button}>Save plan</button></div>
+    <div><button className={button} disabled={saving}>{saving ? 'Saving…' : 'Save plan'}</button></div>
   </form>;
 }
 
@@ -71,6 +71,8 @@ function OwnerBillingSession() {
   const [editing, setEditing] = useState('');
   const [notice, setNotice] = useState('');
   const [saveError, setSaveError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const path = `/api/admin/billing/${tab}`;
   const query = tab === 'users' ? `?q=${encodeURIComponent(lookup)}` : '';
 
@@ -82,12 +84,16 @@ function OwnerBillingSession() {
   }, [path, query, tab]);
 
   async function save(body) {
+    if (savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
     setNotice(''); setSaveError('');
     try {
       await billingRequest(path, body);
       const data = await billingRequest(path + query);
       setState({ tab, rows: data.rows, plans: data.plans || [] }); setNotice('Saved.'); setEditing('');
     } catch (error) { setSaveError(error.message); }
+    finally { savingRef.current = false; setSaving(false); }
   }
 
   const ready = state.tab === tab;
@@ -109,12 +115,12 @@ function OwnerBillingSession() {
     {rows && <>
       {tab === 'plans' && <>
         <button className={secondary} onClick={() => setEditing(editing === 'new' ? '' : 'new')}>Create offer</button>
-        {editing === 'new' && <section className={card}><OfferForm record={newOffer} save={save} /></section>}
+        {editing === 'new' && <section className={card}><OfferForm record={newOffer} save={save} saving={saving} /></section>}
         {rows.map(row => <section key={row.id} className={`${card} space-y-3`}>
           <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="font-bold">{row.name} · {row.cadence}</h2>
             <p>{amount(row.price_inr_minor)} / {amount(row.price_usd_minor, 'USD')} · v{row.version} · {row.active ? 'Visible' : 'Archived'}</p></div>
             <button className={secondary} onClick={() => setEditing(editing === row.id ? '' : row.id)}>Edit offer</button></div>
-          {editing === row.id && <OfferForm record={row} save={save} />}
+          {editing === row.id && <OfferForm record={row} save={save} saving={saving} />}
         </section>)}
       </>}
       {tab === 'users' && <>
@@ -126,7 +132,8 @@ function OwnerBillingSession() {
           <h2 className="font-bold">Grant credits</h2>
           <label className="block">Email, username or ID<input className={field} name="user" required /></label>
           <label className="block">Credits<input className={field} name="amount" type="number" min="1" max="100000" required /></label>
-          <label className="block">Reason<input className={field} name="reason" minLength="4" maxLength="180" required /></label><button className={button}>Grant credits</button>
+          <label className="block">Reason<input className={field} name="reason" minLength="4" maxLength="180" required /></label>
+          <button className={button} disabled={saving}>{saving ? 'Saving…' : 'Grant credits'}</button>
         </form>
         {rows.map(row => {
           const pass = ['day_pass', 'daypass'].includes((row.plan || '').toLowerCase());
@@ -138,7 +145,7 @@ function OwnerBillingSession() {
                 {editing === row.id ? 'Cancel' : 'Change plan'}
               </button>
             </div>
-            {editing === row.id && <UserPlanForm row={row} plans={plans} save={save} />}
+            {editing === row.id && <UserPlanForm row={row} plans={plans} save={save} saving={saving} />}
           </section>;
         })}
       </>}
