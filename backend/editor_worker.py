@@ -40,6 +40,7 @@ WORKER_ID = os.environ.get("EDITOR_WORKER_ID") or f"{socket.gethostname()}:{os.g
 def settle(job: Dict[str, Any]) -> None:
     """Settle failed renders and unused fallback features idempotently."""
     if job.get("status") == "done":
+        pipeline.refund_unapplied_audio_features(job)
         pipeline.refund_unused_fallback_features(job)
         return
     if job.get("status") != "failed":

@@ -20,7 +20,7 @@ try:
 except (ModuleNotFoundError, ImportError):  # pragma: no cover
     from services.llm_router import llm_router  # type: ignore
 
-from .options import LANG_BY_ID
+from .options import LANG_BY_ID, VOICE_STYLE_BY_ID
 
 log = logging.getLogger(__name__)
 
@@ -65,7 +65,7 @@ When something is unclear, describe what is visible instead of guessing. Respond
 
 def _script_prompt(*, brief: str, channel: str, lang: str, caption_script: str, duration: float,
                    frame_times: List[float], transcript: str, mode: str, user_script: str,
-                   voice_gender: str = "", has_video: bool = False) -> str:
+                   voice_gender: str = "", voice_style: str = "", has_video: bool = False) -> str:
     li = LANG_BY_ID.get(lang, {"name": lang})
     wps = _words_per_second(lang)
     budget = int(duration * wps * 0.9)
@@ -94,6 +94,10 @@ def _script_prompt(*, brief: str, channel: str, lang: str, caption_script: str, 
         gender_rule = ('- The narrator is male. Write every first-person line the way a man speaks; in languages '
                        'with grammatical gender (Hindi, Marathi, Gujarati, Punjabi, Urdu and similar) use masculine '
                        'verb and adjective forms (e.g. Hindi male: "main dekh raha hoon", "main thak gaya").')
+    style = VOICE_STYLE_BY_ID.get(voice_style)
+    style_rule = ""
+    if mode != "original" and voice_style and voice_style != "casual" and style:
+        style_rule = f"- Narration style: {style['prompt']} Keep every fact rule above."
     own = ""
     if user_script.strip() and need_lines:
         own = f"""
@@ -103,7 +107,7 @@ Distribute the lines over the video by meaning.
 CREATOR SCRIPT:
 {user_script.strip()[:4000]}
 """
-    rules = "\n".join(rule for rule in (lines_rule, gender_rule) if rule)
+    rules = "\n".join(rule for rule in (lines_rule, gender_rule, style_rule) if rule)
     return f"""{frame_intro}: {frames}.
 Video duration: {duration:.1f}s. Voiceover language: {li['name']}. Channel: {channel or 'not given'}.
 
@@ -248,10 +252,12 @@ def _fallback_metadata(*, brief: str, channel: str, lang: str, duration: float, 
 
 async def plan_script(*, frames: List[bytes], frame_times: List[float], brief: str, channel: str, lang: str,
                       caption_script: str, duration: float, transcript: str, mode: str,
-                      user_script: str = "", voice_gender: str = "", video: Optional[bytes] = None) -> Dict[str, Any]:
+                      user_script: str = "", voice_gender: str = "", voice_style: str = "",
+                      video: Optional[bytes] = None) -> Dict[str, Any]:
     prompt = _script_prompt(brief=brief, channel=channel, lang=lang, caption_script=caption_script,
                             duration=duration, frame_times=frame_times, transcript=transcript, mode=mode,
-                            user_script=user_script, voice_gender=voice_gender, has_video=video is not None)
+                            user_script=user_script, voice_gender=voice_gender, voice_style=voice_style,
+                            has_video=video is not None)
     try:
         obj, res = await llm_router.complete_json_vision(SCRIPT_SYSTEM, prompt, frames, video=video,
                                                          temperature=0.6, max_tokens=5000)

@@ -212,9 +212,10 @@ def _place(segs: List[np.ndarray], starts: List[float], gap: float, pack: bool) 
 
 
 async def build_voiceover(lines: List[Dict[str, Any]], voice: str, lang: str, duration: float,
-                          out_wav: str, *, preserve_final_cta: bool) -> Dict[str, Any]:
+                          out_wav: str, *, preserve_final_cta: bool,
+                          base_speed: float = 1.05) -> Dict[str, Any]:
     limit = duration - 0.5
-    speed = 1.05
+    speed = base_speed
     engines = set()
 
     async def synth(sp: float) -> List[np.ndarray]:
@@ -351,22 +352,61 @@ def _stage(job: Dict[str, Any], stage: str, progress: int) -> None:
     _update(job, stage=stage, stage_label=label, progress=progress)
 
 
-def refund_unused_fallback_features(job: Dict[str, Any]) -> None:
+def _fallback_feature_refund(job: Dict[str, Any]) -> tuple[int, str]:
     result = job.get("result") or {}
     if job.get("status") != "done" or result.get("llm") != planner.FALLBACK_SCRIPT_SOURCE:
-        return
+        return 0, ""
     billing = job.get("billing") or {}
     cost = billing.get("script_cost", 0)
     reason = "Fallback script; AI scriptwriting not used"
     if result.get("voiceover_skipped"):
         cost += billing.get("voice_cost", 0) + billing.get("captions_cost", 0)
         reason = "Fallback render; AI scriptwriting, voiceover and spoken captions not used"
+    return int(cost or 0), reason
+
+
+def _refund_identity(billing: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     entity_id = billing.get("entity_id")
-    if not cost or not entity_id:
+    if not entity_id:
+        return None
+    return ({"authenticated": True, "user_id": entity_id} if billing.get("entity_type") == "user"
+            else {"is_guest": True, "guest_id": entity_id})
+
+
+def refund_unused_fallback_features(job: Dict[str, Any]) -> None:
+    cost, reason = _fallback_feature_refund(job)
+    billing = job.get("billing") or {}
+    identity = _refund_identity(billing)
+    if cost and identity:
+        refund_credit_for_job(identity, amount=cost, job_id=job["id"], reason=reason)
+
+
+def refund_unapplied_audio_features(job: Dict[str, Any]) -> None:
+    if job.get("status") != "done":
         return
-    identity = ({"authenticated": True, "user_id": entity_id} if billing.get("entity_type") == "user"
-                else {"is_guest": True, "guest_id": entity_id})
-    refund_credit_for_job(identity, amount=cost, job_id=job["id"], reason=reason)
+    result = job.get("result") or {}
+    billing = job.get("billing") or {}
+    audio_cost = 0
+    audio_names = []
+    if billing.get("silence_cut_cost", 0) and not result.get("silence_cut_applied"):
+        audio_cost += int(billing.get("silence_cut_cost") or 0)
+        audio_names.append("silence cut")
+    if billing.get("audio_cleanup_cost", 0) and not result.get("audio_cleanup_applied"):
+        audio_cost += int(billing.get("audio_cleanup_cost") or 0)
+        audio_names.append("audio cleanup")
+    if not audio_cost:
+        return
+
+    fallback_cost, fallback_reason = _fallback_feature_refund(job)
+    identity = _refund_identity(billing)
+    if not identity:
+        return
+    reasons = [f"Unapplied {', '.join(audio_names)} feature(s)"]
+    refund_cost = audio_cost
+    if fallback_cost:
+        refund_cost += fallback_cost
+        reasons.append(fallback_reason)
+    refund_credit_for_job(identity, amount=refund_cost, job_id=job["id"], reason="; ".join(reasons))
 
 
 async def _process(job: Dict[str, Any], src_path: str) -> None:
@@ -384,6 +424,17 @@ async def _process(job: Dict[str, Any], src_path: str) -> None:
         raise JobError(f"Video is {info['duration']:.0f}s long; your plan allows up to {limit:.0f}s. "
                        "Your credits were refunded.")
     duration = info["duration"]
+    silence_cut_applied = False
+    if s.get("silence_cut"):
+        cut_path = await asyncio.to_thread(render.cut_silence, src_path, os.path.join(d, "cut.mp4"), info)
+        if cut_path:
+            src_path = cut_path
+            info = await asyncio.to_thread(render.probe, src_path)
+            duration = info["duration"]
+            silence_cut_applied = True
+        else:
+            job["warnings"].append(
+                "No long pauses found, so nothing was cut. The silence-cut credit was refunded.")
     frames = await asyncio.to_thread(render.extract_frames, src_path, os.path.join(d, "frames"), duration, 8)
     proxy_path = await asyncio.to_thread(render.make_analysis_proxy, src_path,
                                          os.path.join(d, "analysis.mp4"), duration)
@@ -416,6 +467,7 @@ async def _process(job: Dict[str, Any], src_path: str) -> None:
                                      caption_script=s["caption_script"], duration=duration, transcript=transcript,
                                      mode=mode, user_script=s.get("script", ""),
                                      voice_gender=(opts.VOICE_BY_ID.get(s.get("voice") or "", {}).get("gender") or ""),
+                                     voice_style=s.get("voice_style") or "",
                                      video=video)
     if plan["llm"] == planner.FALLBACK_SCRIPT_SOURCE and mode != "original":
         job["warnings"].append(
@@ -434,7 +486,9 @@ async def _process(job: Dict[str, Any], src_path: str) -> None:
         try:
             preserve_final_cta = not s.get("script", "").strip()
             vo_meta = await build_voiceover(plan["lines"], s["voice"], lang, duration, target,
-                                            preserve_final_cta=preserve_final_cta)
+                                            preserve_final_cta=preserve_final_cta,
+                                            base_speed=1.05 * opts.VOICE_STYLE_BY_ID.get(
+                                                s.get("voice_style") or "casual", {}).get("speed", 1.0))
         except VoiceoverTooLong:
             if plan["llm"] != planner.FALLBACK_SCRIPT_SOURCE or duration > planner.MIN_FALLBACK_VOICEOVER_SECONDS:
                 raise
@@ -485,7 +539,8 @@ async def _process(job: Dict[str, Any], src_path: str) -> None:
     out_path = os.path.join(d, "final.mp4")
     rinfo = await asyncio.to_thread(render.render, src_path=src_path, src=info, out_path=out_path, ass_path=ass_path,
                                     vo_path=vo_path, mode=mode, fmt=s["format"], duration=duration, target_res=target_res,
-                                    progress=prog, watermark=bool(s.get("watermark")))
+                                    progress=prog, watermark=bool(s.get("watermark")),
+                                    audio_cleanup=bool(s.get("audio_cleanup")))
     loud = await asyncio.to_thread(render.measure_loudness, out_path)
 
     # 7. metadata -------------------------------------------------------------------
@@ -509,6 +564,8 @@ async def _process(job: Dict[str, Any], src_path: str) -> None:
         "script": [{"start": l["start"], "end": l["end"], "text": l["caption"]} for l in spoken_lines],
         "voice": {"id": s.get("voice"), "speed": vo_meta.get("speed"), "engines": vo_meta.get("engines")} if vo_path else None,
         "voiceover_skipped": voiceover_skipped,
+        "audio_cleanup_applied": bool(s.get("audio_cleanup")) and mode != "ai_replace" and bool(info["has_audio"]),
+        "silence_cut_applied": silence_cut_applied,
         "metadata": meta,
         "files": {k: bool(file_path(job["id"], k)) for k in ("video", "srt", "voiceover", "metadata")},
         "llm": plan.get("llm"),

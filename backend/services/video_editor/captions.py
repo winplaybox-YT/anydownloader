@@ -157,6 +157,111 @@ def build_ass(*, words: List[Dict[str, Any]], style: str, width: int, height: in
                         parts.append(t)
                 doc.event(s, e, "Cap", pos + " ".join(parts))
 
+    elif style == "neon":
+        doc.style("Cap", font, int(80 * unit), white, white, acc, black, 1, 3 * unit, 0)
+        chs = chunk(words, 3, 60)
+        for ci, ch in enumerate(chs):
+            end = hold_end(chs, ci)
+            for wi, w in enumerate(ch):
+                after = ch[wi + 1]["s"] if wi + 1 < len(ch) else end
+                parts = [
+                    (rf"{{\c{acc}}}" if wj == wi else rf"{{\c{white}}}") + esc(_upper(x["w"]))
+                    for wj, x in enumerate(ch)
+                ]
+                doc.event(w["s"], after, "Cap",
+                          pos + rf"{{\blur{max(1, int(4 * unit))}}}" + " ".join(parts))
+
+    elif style == "bubble":
+        outline = 12 * unit
+        doc.style("Cap", font, int(84 * unit), white, white, acc, ass_color("#000000", 0x40),
+                  1, outline, 4 * unit)
+        chs = chunk(words, 3, 60)
+        for ci, ch in enumerate(chs):
+            end = hold_end(chs, ci)
+            for wi, w in enumerate(ch):
+                after = ch[wi + 1]["s"] if wi + 1 < len(ch) else end
+                parts = []
+                for wj, x in enumerate(ch):
+                    text = esc(_upper(x["w"]))
+                    if wj == wi:
+                        parts.append(rf"{{\c{black}\3c{acc}\bord{outline:.2f}"
+                                     r"\t(0,90,\fscx112\fscy112)\t(90,180,\fscx104\fscy104)}"
+                                     + text + r"{\c" + white + r"\fscx100\fscy100}")
+                    else:
+                        parts.append(rf"{{\c{white}}}" + text)
+                doc.event(w["s"], after, "Cap", pos + " ".join(parts))
+
+    elif style == "typewriter":
+        box = ass_color("#111827", 0x50)
+        doc.style("Cap", font, int(66 * unit), white, white, box, box,
+                  3, 8 * unit, 0)
+        chs = chunk(words, 6, 34)
+        for ci, ch in enumerate(chs):
+            end = hold_end(chs, ci)
+            for wi, w in enumerate(ch):
+                after = ch[wi + 1]["s"] if wi + 1 < len(ch) else end
+                text = " ".join(esc(_upper(x["w"])) for x in ch[:wi + 1])
+                doc.event(w["s"], after, "Cap", pos + text)
+
+    elif style == "wordbox":
+        outline, shadow = 6 * unit, 2 * unit
+        doc.style("WordBox", font, int(78 * unit), ass_color("#FFFFFF", 0xFF),
+                  ass_color("#FFFFFF", 0xFF), acc, acc, 3, 10 * unit, 0)
+        doc.style("Cap", font, int(78 * unit), white, white, black, black, 1, outline, shadow)
+        chs = chunk(words, 3, 60)
+        for ci, ch in enumerate(chs):
+            end = hold_end(chs, ci)
+            for wi, w in enumerate(ch):
+                after = ch[wi + 1]["s"] if wi + 1 < len(ch) else end
+                box_parts, text_parts = [], []
+                for wj, x in enumerate(ch):
+                    text = esc(_upper(x["w"]))
+                    if wj == wi:
+                        box_parts.append(r"{\1a&HFF&\3a&H00&\4a&H00&}" + text)
+                        text_parts.append(rf"{{\c{black}\bord0\shad0}}" + text
+                                          + rf"{{\c{white}\bord{outline:.2f}\shad{shadow:.2f}}}")
+                    else:
+                        box_parts.append(r"{\1a&HFF&\3a&HFF&\4a&HFF&}" + text)
+                        text_parts.append(text)
+                doc.event(w["s"], after, "WordBox", pos + " ".join(box_parts), layer=0)
+                doc.event(w["s"], after, "Cap", pos + " ".join(text_parts), layer=1)
+
+    elif style == "gradient":
+        doc.style("Cap", font, int(82 * unit), white, white, black, ass_color("#000000", 0x70),
+                  1, 7 * unit, 3 * unit)
+        pink = ass_color("#FF4DD2")
+        chs = chunk(words, 3, 60)
+        for ci, ch in enumerate(chs):
+            end = hold_end(chs, ci)
+            for wi, w in enumerate(ch):
+                after = ch[wi + 1]["s"] if wi + 1 < len(ch) else end
+                parts = []
+                for wj, x in enumerate(ch):
+                    text = esc(_upper(x["w"]))
+                    if wj == wi:
+                        duration_ms = max(1, int((x["e"] - x["s"]) * 1000))
+                        parts.append(rf"{{\c{acc}\t(0,{duration_ms},\c{pink})}}"
+                                     + text + rf"{{\c{white}}}")
+                    else:
+                        parts.append(rf"{{\c{white}}}" + text)
+                doc.event(w["s"], after, "Cap", pos + " ".join(parts))
+
+    elif style == "outline":
+        doc.style("Cap", font, int(88 * unit), white, white, white, black, 1, 5 * unit, 0)
+        chs = chunk(words, 3, 60)
+        for ci, ch in enumerate(chs):
+            end = hold_end(chs, ci)
+            for wi, w in enumerate(ch):
+                after = ch[wi + 1]["s"] if wi + 1 < len(ch) else end
+                parts = []
+                for wj, x in enumerate(ch):
+                    text = esc(_upper(x["w"]))
+                    if wj == wi:
+                        parts.append(rf"{{\1a&H00&\c{acc}}}" + text + r"{\1a&HFF&}")
+                    else:
+                        parts.append(r"{\1a&HFF&}" + text + r"{\1a&HFF&}")
+                doc.event(w["s"], after, "Cap", pos + " ".join(parts))
+
     elif style == "single":
         doc.style("Cap", font, int(116 * unit), white, white, black, ass_color("#000000", 0x60), 1, 8 * unit, 4 * unit)
         for i, w in enumerate(words):
@@ -197,6 +302,12 @@ def _custom_captions(doc, words, style, font, accent, unit, cy, vertical, option
         "box": (70, 4, 26, "highlight", 0, 0, 0),
         "karaoke": (80, 4, 26, "karaoke", 7, 3, 0x70),
         "minimal": (64, 9, 52, "static", 0, 3, 0x40),
+        "neon": (80, 3, 20, "highlight", 4, 0, 0),
+        "bubble": (84, 3, 20, "pop", 12, 4, 0x40),
+        "typewriter": (66, 6, 34, "build-up", 0, 0, 0),
+        "wordbox": (78, 3, 20, "highlight", 6, 2, 0x70),
+        "gradient": (82, 3, 20, "highlight", 7, 3, 0x70),
+        "outline": (88, 3, 20, "highlight", 5, 0, 0),
     }[style]
     animation = options.get("animation", animation)
     transform = {"as-is": str, "upper": str.upper, "lower": str.lower,
@@ -210,7 +321,8 @@ def _custom_captions(doc, words, style, font, accent, unit, cy, vertical, option
     active = ass_color(options.get("highlight_color", accent))
     outline_color = ass_color(options.get("outline_color", "#000000"))
     shadow_color = ass_color(options.get("shadow_color", "#000000"), shadow_alpha if "shadow_color" not in options else 0)
-    opacity = options.get("box_opacity", 81 if style == "box" else 100 if "box_color" in options else 0)
+    opacity = options.get("box_opacity", 70 if style == "typewriter" else
+                          81 if style == "box" else 100 if "box_color" in options else 0)
     anchor = options.get("position")
     margin = options.get("margin")
     align = {"top": 8, "middle": 5, "bottom": 2}.get(anchor, 2 if style == "minimal" else 5)

@@ -48,6 +48,15 @@ def for_editor(identity):
     return identity
 
 
+def editor_feature_tier(identity) -> str:
+    entitlement = identity.get("entitlement") or {}
+    if entitlement.get("unlimited") or str(entitlement.get("id") or "").startswith("v2_"):
+        return "all"
+    plan = auth.get_plan(identity.get("plan") or "free", default_to_free=True)
+    tier = (plan or {}).get("captions_tier", "basic")
+    return tier if tier in ("basic", "standard", "all") else "basic"
+
+
 def voices():
     from backend.services.video_editor.options import VOICES
     auth._init_db()

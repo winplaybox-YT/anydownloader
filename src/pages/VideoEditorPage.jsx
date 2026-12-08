@@ -32,6 +32,16 @@ const STAGE_LABEL = {
 function fmtMB(bytes) { return `${(bytes / 1024 / 1024).toFixed(1)} MB`; }
 function fmtSec(s) { const m = Math.floor(s / 60); return `${m}:${String(Math.floor(s % 60)).padStart(2, '0')}`; }
 
+const FEATURE_TIER_RANK = { basic: 0, standard: 1, all: 2 };
+
+function tierLocked(featureTier, requiredTier) {
+  return (FEATURE_TIER_RANK[featureTier] ?? 0) < (FEATURE_TIER_RANK[requiredTier] ?? 0);
+}
+
+function TierBadge({ tier = 'standard' }) {
+  return <span className="inline-flex items-center gap-0.5 rounded-full border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[9px] font-bold text-amber-500">🔒 {tier === 'all' ? 'Creator+' : 'Starter+'}</span>;
+}
+
 // Every editor call carries the signed-in session (or guest id) so credits are charged to the right account.
 function authHeaders() {
   const h = {};
@@ -104,6 +114,24 @@ function StylePreview({ style, accent }) {
   if (style.id === 'karaoke') {
     return <div className="h-full flex items-end justify-center pb-5"><span style={{ ...base, ...stroke, fontSize: 12 }}><span style={{ color: accent, whiteSpace: 'pre' }}>RAAT KO RO</span><span style={{ color: '#fff', whiteSpace: 'pre' }}>AD PAR</span></span></div>;
   }
+  if (style.id === 'neon') {
+    return <div className="h-full flex items-end justify-center pb-5"><span style={{ ...base, fontSize: 12, color: '#fff', WebkitTextStroke: `1px ${accent}`, textShadow: `0 0 4px ${accent}, 0 0 9px ${accent}` }}>RAAT KO <span style={{ color: accent }}>ROAD</span> PAR</span></div>;
+  }
+  if (style.id === 'bubble') {
+    return <div className="h-full flex items-end justify-center pb-5"><span style={{ ...base, fontSize: 12, color: '#fff', WebkitTextStroke: `2.5px ${accent}`, textShadow: `0 3px 2px rgba(0,0,0,.7), 0 0 4px ${accent}` }}>RAAT KO <span style={{ color: '#000', background: accent, padding: '1px 3px', borderRadius: 4, WebkitTextStroke: '0', display: 'inline-block', transform: 'scale(1.1)' }}>ROAD</span> PAR</span></div>;
+  }
+  if (style.id === 'typewriter') {
+    return <div className="h-full flex items-end justify-center pb-5"><span style={{ ...base, fontSize: 11, color: '#fff', background: 'rgba(17,24,39,.82)', padding: '5px 7px', borderRadius: 3 }}>RAAT KO <span style={{ color: accent }}>ROAD</span></span></div>;
+  }
+  if (style.id === 'wordbox') {
+    return <div className="h-full flex items-end justify-center pb-5"><span style={{ ...base, fontSize: 12, color: '#fff', ...stroke }}>RAAT KO <span style={{ color: '#000', background: accent, padding: '2px 3px', borderRadius: 2 }}>ROAD</span> PAR</span></div>;
+  }
+  if (style.id === 'gradient') {
+    return <div className="h-full flex items-end justify-center pb-5"><span style={{ ...base, ...stroke, fontSize: 12, color: '#fff' }}>RAAT KO <span style={{ background: `linear-gradient(90deg, ${accent}, #FF4DD2)`, backgroundClip: 'text', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>ROAD</span> PAR</span></div>;
+  }
+  if (style.id === 'outline') {
+    return <div className="h-full flex items-end justify-center pb-5"><span style={{ ...base, fontSize: 13, color: 'transparent', WebkitTextFillColor: 'transparent', WebkitTextStroke: '1.5px #fff' }}>RAAT KO <span style={{ color: accent, WebkitTextFillColor: accent, WebkitTextStroke: `1px ${accent}` }}>ROAD</span> PAR</span></div>;
+  }
   return <div className="h-full flex items-end justify-center pb-5"><span style={{ ...base, ...stroke, fontSize: 13, color: '#fff' }}>RAAT KO <span style={{ color: accent, display: 'inline-block', transform: 'scale(1.12)', margin: '0 4px' }}>ROAD</span> PAR</span></div>;
 }
 
@@ -125,11 +153,14 @@ export default function VideoEditorPage() {
   const [language, setLanguage] = useState('hi');
   const [mode, setMode] = useState('ai_mix');
   const [voice, setVoice] = useState('hm_omega');
+  const [voiceStyle, setVoiceStyle] = useState('casual');
   const [captionStyle, setCaptionStyle] = useState('pop');
   const [captionScript, setCaptionScript] = useState('roman');
   const [accent, setAccent] = useState('#FFE500');
   const [format, setFormat] = useState('vertical');
   const [overlays, setOverlays] = useState(true);
+  const [audioCleanup, setAudioCleanup] = useState(false);
+  const [silenceCut, setSilenceCut] = useState(false);
   const navigate = useNavigate();
   const [paymentSuccess, setPaymentSuccess] = useState(() => {
     return typeof window !== 'undefined' && window.location.search.includes('payment=success');
@@ -232,9 +263,10 @@ export default function VideoEditorPage() {
     const fd = new FormData();
     fd.append('file', file);
     Object.entries({
-      language, mode, voice, caption_style: captionStyle, caption_script: captionScript, accent, format,
+      language, mode, voice, voice_style: voiceStyle, caption_style: captionStyle, caption_script: captionScript, accent, format,
       resolution: String(resolution),
-      overlays: overlays ? '1' : '0', brief: briefToSend, channel, script: showScript ? ownScript : '',
+      overlays: overlays ? '1' : '0', audio_cleanup: audioCleanup ? '1' : '0',
+      silence_cut: silenceCut ? '1' : '0', brief: briefToSend, channel, script: showScript ? ownScript : '',
     }).forEach(([k, v]) => fd.append(k, v));
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `${API}/jobs`);
@@ -250,7 +282,8 @@ export default function VideoEditorPage() {
         localStorage.setItem(JOB_KEY, data.job.id);
         window.scrollTo({ top: 0, behavior: 'smooth' });
       } else {
-        setSubmitError(data?.error?.message || `Upload failed (${xhr.status}).`);
+        setSubmitError(typeof data?.error === 'string' ? data.error : data?.error?.message || `Upload failed (${xhr.status}).`);
+        if (data?.quote) setServerQuote({ input: quoteInput, data: data.quote });
         if (data?.error?.quota) setQuota(data.error.quota);
       }
     };
@@ -301,7 +334,9 @@ export default function VideoEditorPage() {
     const overlayCost = overlays ? 1 : 0;
     const overlayLabel = overlays ? 'Viral Hook Title + End CTA' : 'No Hook/CTA Overlays';
 
-    const totalCost = resCost + voiceCost + scriptCost + captionCost + overlayCost;
+    const audioCleanupCost = audioCleanup && mode !== 'ai_replace' ? 1 : 0;
+    const silenceCutCost = silenceCut ? 1 : 0;
+    const totalCost = resCost + voiceCost + scriptCost + captionCost + overlayCost + audioCleanupCost + silenceCutCost;
     const userCredits = session?.credits ?? (quota?.remaining != null ? quota.remaining : 2);
     const canAfford = userCredits >= totalCost;
     const maxAllowedRes = session?.max_resolution || 480;
@@ -319,24 +354,26 @@ export default function VideoEditorPage() {
         { name: scriptLabel, cost: scriptCost, active: isAiScript },
         { name: captionLabel, cost: captionCost, active: hasCaptions },
         { name: overlayLabel, cost: overlayCost, active: overlays },
+        { name: 'Audio cleanup (background noise removal)', cost: audioCleanupCost, active: audioCleanupCost > 0 },
+        { name: 'Silence cut (removes long pauses)', cost: silenceCutCost, active: silenceCut },
       ]
     };
-  }, [resolution, mode, voice, showScript, ownScript, brief, captionStyle, overlays, session, quota]);
+  }, [resolution, mode, voice, showScript, ownScript, brief, captionStyle, overlays, audioCleanup, silenceCut, session, quota]);
 
   const modern = Boolean(session?.entitlement?.modern);
   const [serverQuote, setServerQuote] = useState(null);
   const quoteInput = JSON.stringify({ resolution, mode, voice, brief, script: showScript ? ownScript : '',
-    caption_style: captionStyle, overlays });
+    voice_style: voiceStyle, caption_style: captionStyle, overlays, audio_cleanup: audioCleanup, silence_cut: silenceCut });
   useEffect(() => {
-    if (!modern) return undefined;
+    if (!session) return undefined;
     const controller = new AbortController();
     const timeout = setTimeout(() => apiJson('/quote', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: quoteInput, signal: controller.signal,
     }).then(data => setServerQuote({ input: quoteInput, data }))
       .catch(() => { if (!controller.signal.aborted) setServerQuote({ input: quoteInput, error: 'Quote unavailable. Try adjusting the render settings.' }); }), 250);
     return () => { clearTimeout(timeout); controller.abort(); };
-  }, [modern, quoteInput, session?.credits, quota?.remaining]);
-  const currentQuote = modern && serverQuote?.input === quoteInput ? serverQuote.data : null;
+  }, [session, quoteInput, session?.credits, quota?.remaining]);
+  const currentQuote = serverQuote?.input === quoteInput ? serverQuote.data : null;
   const quote = currentQuote ? {
     totalCost: currentQuote.total_cost, userCredits: currentQuote.current_credits,
     resAllowed: Number(resolution) <= currentQuote.user_max_resolution,
@@ -345,7 +382,8 @@ export default function VideoEditorPage() {
     items: currentQuote.breakdown.map(row => ({ name: row.name, cost: currentQuote.unlimited ? 0 : row.credits, active: Boolean(row.credits) })),
   } : legacyQuote;
   const canSubmit = file && !fileError && !submitting && !outOfQuota && (mode === 'original' || voice) &&
-    (modern ? currentQuote?.can_render : quote.canAfford && quote.resAllowed);
+    (currentQuote ? currentQuote.can_render :
+      !modern && serverQuote?.input === quoteInput && serverQuote.error && quote.canAfford && quote.resAllowed);
 
   // ===================================================================================================
   return (
@@ -492,22 +530,59 @@ export default function VideoEditorPage() {
               </select>
             </label>
             {mode !== 'original' && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                {voices.map((v) => (
-                  <div key={v.id} role="button" tabIndex={0} onClick={() => setVoice(v.id)} onKeyDown={(e) => e.key === 'Enter' && setVoice(v.id)}
-                    className={`flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition-colors ${voice === v.id ? 'border-[var(--primary)] bg-[var(--bg-alt)] ring-1 ring-[var(--primary)]' : 'border-[var(--border)] hover:bg-[var(--bg-alt)]'}`}>
-                    <button type="button" onClick={(e) => { e.stopPropagation(); togglePreview(v.id); }} aria-label={`Preview ${v.name}`}
-                      className="w-9 h-9 shrink-0 rounded-full bg-[var(--primary)] text-[var(--on-primary)] flex items-center justify-center">
-                      {playing === v.id ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
-                    </button>
-                    <div className="min-w-0">
-                      <span className="block text-sm font-bold text-[var(--text)]">{v.name} <span className="font-medium text-[var(--text-muted)]">· {v.gender}</span></span>
-                      <span className="block text-xs text-[var(--text-muted)] truncate">{v.desc}</span>
-                    </div>
+              <>
+                <div className="mb-4">
+                  <span className="block text-xs font-semibold text-[var(--text-muted)] mb-1.5">Voice style</span>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
+                    {(opts?.voice_styles || []).map((style) => {
+                      const locked = tierLocked(quota?.feature_tier, style.tier);
+                      return (
+                        <button type="button" key={style.id} onClick={() => setVoiceStyle(style.id)}
+                          className={`min-w-0 text-left p-2.5 rounded-xl border transition-colors ${voiceStyle === style.id ? 'border-[var(--primary)] bg-[var(--bg-alt)] ring-1 ring-[var(--primary)]' : 'border-[var(--border)] hover:bg-[var(--bg-alt)]'}`}>
+                          <span className="flex items-center justify-between gap-1 text-xs font-bold text-[var(--text)]">
+                            {style.name}{locked && <TierBadge tier={style.tier} />}
+                          </span>
+                          <span className="block mt-1 text-[10px] leading-snug text-[var(--text-muted)]">{style.desc}</span>
+                        </button>
+                      );
+                    })}
                   </div>
-                ))}
-              </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                  {voices.map((v) => (
+                    <div key={v.id} role="button" tabIndex={0} onClick={() => setVoice(v.id)} onKeyDown={(e) => e.key === 'Enter' && setVoice(v.id)}
+                      className={`flex items-center gap-3 p-3 rounded-xl border cursor-pointer transition-colors ${voice === v.id ? 'border-[var(--primary)] bg-[var(--bg-alt)] ring-1 ring-[var(--primary)]' : 'border-[var(--border)] hover:bg-[var(--bg-alt)]'}`}>
+                      <button type="button" onClick={(e) => { e.stopPropagation(); togglePreview(v.id); }} aria-label={`Preview ${v.name}`}
+                        className="w-9 h-9 shrink-0 rounded-full bg-[var(--primary)] text-[var(--on-primary)] flex items-center justify-center">
+                        {playing === v.id ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
+                      </button>
+                      <div className="min-w-0">
+                        <span className="block text-sm font-bold text-[var(--text)]">{v.name} <span className="font-medium text-[var(--text-muted)]">· {v.gender}</span></span>
+                        <span className="block text-xs text-[var(--text-muted)] truncate">{v.desc}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </>
             )}
+            <div className="mt-4 grid gap-2 sm:grid-cols-2">
+              {mode !== 'ai_replace' && (
+                <label className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border)] p-3 text-xs text-[var(--text)] cursor-pointer">
+                  <span className="flex items-center gap-2">
+                    <input type="checkbox" checked={audioCleanup} onChange={(e) => setAudioCleanup(e.target.checked)} className="w-4 h-4 accent-[var(--primary)]" />
+                    Audio cleanup: remove background noise (+1 credit)
+                  </span>
+                  <TierBadge />
+                </label>
+              )}
+              <label className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border)] p-3 text-xs text-[var(--text)] cursor-pointer">
+                <span className="flex items-center gap-2">
+                  <input type="checkbox" checked={silenceCut} onChange={(e) => setSilenceCut(e.target.checked)} className="w-4 h-4 accent-[var(--primary)]" />
+                  Silence cut: remove long pauses (+1 credit)
+                </span>
+                <TierBadge />
+              </label>
+            </div>
           </Section>
 
           {/* 4. Captions */}
@@ -517,7 +592,10 @@ export default function VideoEditorPage() {
                 <button type="button" key={s.id} onClick={() => setCaptionStyle(s.id)} title={s.desc}
                   className={`rounded-xl border overflow-hidden text-left transition-all ${captionStyle === s.id ? 'border-[var(--primary)] ring-2 ring-[var(--primary)]' : 'border-[var(--border)] hover:border-[var(--text-muted)]'}`}>
                   <div className="aspect-[9/14] bg-gradient-to-b from-slate-600 via-slate-800 to-slate-900"><StylePreview style={s} accent={accent} /></div>
-                  <span className="block px-2 py-1.5 text-[11px] font-bold text-[var(--text)] leading-tight">{s.name}</span>
+                  <span className="flex items-center justify-between gap-1 px-2 py-1.5 text-[11px] font-bold text-[var(--text)] leading-tight">
+                    <span className="truncate">{s.name}</span>
+                    {tierLocked(quota?.feature_tier, s.tier) && <TierBadge tier={s.tier} />}
+                  </span>
                 </button>
               ))}
             </div>
@@ -642,8 +720,12 @@ export default function VideoEditorPage() {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 text-xs">
-              {modern && !currentQuote && <p role="status">{serverQuote?.input === quoteInput && serverQuote.error ? serverQuote.error : 'Checking credit quote…'}</p>}
-              {currentQuote?.reason && <p role="status" className="text-[var(--negative)]">{currentQuote.reason}</p>}
+              {session && !currentQuote && <p role="status">{serverQuote?.input === quoteInput && serverQuote.error ? serverQuote.error : 'Checking credit quote…'}</p>}
+              {currentQuote?.reason && (
+                <p role="status" className="text-[var(--negative)]">
+                  {currentQuote.reason}{currentQuote.reason.startsWith('Upgrade') && <> <Link to="/pricing" className="ml-1 underline font-bold">See plans</Link></>}
+                </p>
+              )}
               {quote.items.map((it, idx) => (
                 <div
                   key={idx}
@@ -696,7 +778,7 @@ export default function VideoEditorPage() {
               <div className="flex-1 text-xs text-[var(--text-muted)]">
                 {submitError ? (
                   <span className="text-[var(--negative)] font-semibold flex items-center gap-1.5"><AlertCircle className="w-4 h-4" />{submitError}</span>
-                ) : !session || modern && !currentQuote ? (
+                ) : !session || !currentQuote && !serverQuote?.error ? (
                   'Checking render access…'
                 ) : !quote.resAllowed ? (
                   <span className="text-amber-400 font-semibold flex items-center gap-1.5">

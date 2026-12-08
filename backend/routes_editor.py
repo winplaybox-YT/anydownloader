@@ -27,7 +27,7 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.routing import Route
 from backend.services import auth_service
-from backend.services.billing.entitlements import for_editor, voice_rule
+from backend.services.billing.entitlements import editor_feature_tier, for_editor, voice_rule
 
 try:
     from backend.security.token_vault import store
@@ -85,8 +85,15 @@ def quota_status(request: Request, identity: Dict[str, Any] | None = None) -> Di
         "remaining": None if unlimited else identity.get("credits", 0),
         "resets_at": reset.isoformat(),
         "unlimited": unlimited,
+        "feature_tier": editor_feature_tier(identity),
         "identity": identity
     }
+
+
+def _enabled_setting(value: Any) -> bool:
+    if isinstance(value, str):
+        return value.strip().lower() not in ("", "0", "false", "off", "no")
+    return bool(value)
 
 
 def calculate_quote(settings: Dict[str, Any], identity: Dict[str, Any]) -> Dict[str, Any]:
@@ -174,11 +181,42 @@ def calculate_quote(settings: Dict[str, Any], identity: Dict[str, Any]) -> Dict[
     overlay_label = "Viral Hook Title + End CTA Graphics" if overlays else "No Hook/CTA Overlays"
     breakdown.append({"key": "overlays", "name": overlay_label, "credits": overlay_cost, "icon": "sparkles"})
 
-    total_cost = base_cost + voice_cost + script_cost + caption_cost + overlay_cost
+    audio_cleanup = _enabled_setting(settings.get("audio_cleanup", False))
+    silence_cut = _enabled_setting(settings.get("silence_cut", False))
+    audio_cleanup_cost = 1 if audio_cleanup and mode != "ai_replace" else 0
+    silence_cut_cost = 1 if silence_cut else 0
+    breakdown.extend([
+        {"key": "audio_cleanup", "name": "Audio cleanup (background noise removal)",
+         "credits": audio_cleanup_cost, "icon": "audio"},
+        {"key": "silence_cut", "name": "Silence cut (removes long pauses)",
+         "credits": silence_cut_cost, "icon": "scissors"},
+    ])
+
+    total_cost = base_cost + voice_cost + script_cost + caption_cost + overlay_cost + audio_cleanup_cost + silence_cut_cost
     addon_cost = total_cost - base_cost
 
     current_credits = identity.get("credits", 0)
     user_max_res = identity.get("max_resolution", 480)
+    feature_tier = editor_feature_tier(identity)
+    tier_rank = {"basic": 0, "standard": 1, "all": 2}
+    current_tier_rank = tier_rank.get(feature_tier, 0)
+    caption_spec = next((item for item in opts.CAPTION_STYLES if item["id"] == cap_style), {})
+    caption_name = caption_spec.get("name", cap_style)
+    caption_tier = caption_spec.get("tier", "basic")
+    voice_style_id = settings.get("voice_style") or "casual"
+    voice_styles = getattr(opts, "VOICE_STYLE_BY_ID", {})
+    voice_spec = voice_styles.get(voice_style_id, {})
+    voice_style_name = voice_spec.get("name", voice_style_id)
+    voice_style_tier = voice_spec.get("tier", "basic")
+    feature_error = None
+    if tier_rank.get(caption_tier, 0) > current_tier_rank:
+        required_plan = "Starter" if caption_tier == "standard" else "Creator"
+        feature_error = f"Upgrade to {required_plan} or above to use the {caption_name} caption style."
+    elif mode != "original" and tier_rank.get(voice_style_tier, 0) > current_tier_rank:
+        required_plan = "Starter" if voice_style_tier == "standard" else "Creator"
+        feature_error = f"Upgrade to {required_plan} or above to use the {voice_style_name} voice style."
+    elif (audio_cleanup_cost or silence_cut_cost) and current_tier_rank < tier_rank["standard"]:
+        feature_error = "Upgrade to Starter or above to use audio cleanup and silence cut."
 
     can_render = True
     reason = None
@@ -188,6 +226,9 @@ def calculate_quote(settings: Dict[str, Any], identity: Dict[str, Any]) -> Dict[
     if voice_error:
         can_render = False
         reason = voice_error
+    elif feature_error:
+        can_render = False
+        reason = feature_error
     elif current_credits < total_cost:
         can_render = False
         reason = f"Insufficient credits. This render with selected features requires {total_cost} credit(s), you have {current_credits}."
@@ -207,7 +248,8 @@ def calculate_quote(settings: Dict[str, Any], identity: Dict[str, Any]) -> Dict[
         "reason": reason,
         "unlimited": unlimited,
         "plan": identity.get("plan", "free"),
-        "user_max_resolution": user_max_res
+        "user_max_resolution": user_max_res,
+        "feature_tier": feature_tier
     }
 
 
@@ -321,6 +363,11 @@ def _settings_from_form(form: Any) -> Tuple[Dict[str, Any], str]:
     style = _field(form, "caption_style", "pop", 20)
     if style not in opts.STYLE_IDS:
         return {}, "Unsupported caption style."
+    voice_style = _field(form, "voice_style", "casual", 40)
+    if mode == "original":
+        voice_style = None
+    elif voice_style not in opts.VOICE_STYLE_IDS:
+        return {}, "Unsupported voice style."
     voice = _field(form, "voice", "", 40) or (opts.default_voice(lang) or "")
     if mode != "original" and not opts.voice_ok_for(voice, lang):
         return {}, "Pick a voice that speaks the selected language."
@@ -339,9 +386,12 @@ def _settings_from_form(form: Any) -> Tuple[Dict[str, Any], str]:
     if res not in opts.RESOLUTION_PRESETS:
         return {}, "Unsupported output resolution."
     return {
-        "language": lang, "mode": mode, "caption_style": style, "voice": voice if mode != "original" else None,
+        "language": lang, "mode": mode, "caption_style": style,
+        "voice_style": voice_style, "voice": voice if mode != "original" else None,
         "caption_script": script_kind, "accent": accent.upper(), "format": fmt, "resolution": res,
         "overlays": _field(form, "overlays", "1", 5) not in ("0", "false", "off"),
+        "audio_cleanup": _field(form, "audio_cleanup", "0", 5).lower() in ("1", "true", "yes", "on"),
+        "silence_cut": _field(form, "silence_cut", "0", 5).lower() in ("1", "true", "yes", "on"),
         "channel": _field(form, "channel", "", 120),
         "brief": _field(form, "brief", "", 4000),
         "script": _field(form, "script", "", 4000),
@@ -444,13 +494,15 @@ async def create_job_handler(request: Request) -> Response:
         else ("guest", identity.get("guest_id"))
     feature_costs = {item["key"]: item["credits"] for item in quote["breakdown"]}
     job["billing"] = {"entity_type": ent[0], "entity_id": ent[1], "cost": cost,
-                      **{f"{key}_cost": min(cost, feature_costs[key]) for key in ("script", "voice", "captions")}}
+                      **{f"{key}_cost": min(cost, feature_costs[key]) for key in
+                         ("script", "voice", "captions", "audio_cleanup", "silence_cut")}}
     pipeline.save_job(job)
 
     async def on_finish(j: Dict[str, Any]) -> None:
         if j.get("status") == "failed":
             refund_credit_for_job(identity, amount=cost, job_id=j["id"], reason="Pipeline render failed")
         elif j.get("status") == "done":
+            pipeline.refund_unapplied_audio_features(j)
             pipeline.refund_unused_fallback_features(j)
 
     if pipeline.queue_mode() == "redis":

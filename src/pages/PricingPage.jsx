@@ -68,6 +68,7 @@ export const MONTHLY_PLANS = [
       'Standard voices & styles',
       'Community render queue',
       'Subtitles & SRT download',
+      'AI Editor: 3 caption styles, Casual voice style',
     ]
   },
   {
@@ -88,6 +89,7 @@ export const MONTHLY_PLANS = [
       'Full voice library',
       'Standard priority queue',
       'No watermark & full rights',
+      'AI Editor: all 11 caption styles, Witty & Documentary voices, audio cleanup & silence cut',
     ]
   },
   {
@@ -108,6 +110,7 @@ export const MONTHLY_PLANS = [
       'All 50+ voices & captions',
       'Priority render queue',
       'Broadcast audio mastering (-14 LUFS)',
+      'AI Editor: all caption & voice styles (Cricket, Shayari, Villain, Hype…), audio cleanup & silence cut',
     ]
   },
   {
@@ -128,6 +131,7 @@ export const MONTHLY_PLANS = [
       'Dedicated worker render priority',
       'Custom brand highlight colors',
       'Export SRT, WAV & TXT assets',
+      'AI Editor: all caption & voice styles (Cricket, Shayari, Villain, Hype…), audio cleanup & silence cut',
     ]
   },
   {
@@ -148,6 +152,7 @@ export const MONTHLY_PLANS = [
       'Zero queue wait / Instant render slot',
       'Commercial usage license',
       'Priority customer support',
+      'AI Editor: all caption & voice styles (Cricket, Shayari, Villain, Hype…), audio cleanup & silence cut',
     ]
   },
   {
@@ -168,6 +173,7 @@ export const MONTHLY_PLANS = [
       'Top tier queue priority',
       'Unlimited instant voice previews',
       'Bulk batch rendering eligible',
+      'AI Editor: all caption & voice styles (Cricket, Shayari, Villain, Hype…), audio cleanup & silence cut',
     ]
   },
   {
@@ -188,6 +194,7 @@ export const MONTHLY_PLANS = [
       'VIP 24/7 dedicated queue',
       'Custom AI voice cloning access',
       'Dedicated account manager',
+      'AI Editor: all caption & voice styles (Cricket, Shayari, Villain, Hype…), audio cleanup & silence cut',
     ]
   }
 ];
@@ -211,7 +218,8 @@ export const YEARLY_PLANS = [
       '60-second video duration',
       'Full voice library',
       'Save ₹718 annually (2 Months Free)',
-      'Billed annually'
+      'Billed annually',
+      'AI Editor: all 11 caption styles, Witty & Documentary voices, audio cleanup & silence cut'
     ]
   },
   {
@@ -231,7 +239,8 @@ export const YEARLY_PLANS = [
       '90-second video clips',
       'All 50+ voices & captions',
       'Priority render queue',
-      'Save ₹1,438 annually (2 Months Free)'
+      'Save ₹1,438 annually (2 Months Free)',
+      'AI Editor: all caption & voice styles (Cricket, Shayari, Villain, Hype…), audio cleanup & silence cut'
     ]
   },
   {
@@ -250,7 +259,8 @@ export const YEARLY_PLANS = [
       '150 render credits every month',
       '2-minute video clips',
       'Dedicated worker priority',
-      'Save ₹2,398 annually (2 Months Free)'
+      'Save ₹2,398 annually (2 Months Free)',
+      'AI Editor: all caption & voice styles (Cricket, Shayari, Villain, Hype…), audio cleanup & silence cut'
     ]
   },
   {
@@ -269,7 +279,8 @@ export const YEARLY_PLANS = [
       '300 render credits every month',
       '3-minute long clips',
       'Zero queue wait times',
-      'Save ₹4,088 annually (2 Months Free)'
+      'Save ₹4,088 annually (2 Months Free)',
+      'AI Editor: all caption & voice styles (Cricket, Shayari, Villain, Hype…), audio cleanup & silence cut'
     ]
   },
   {
@@ -288,7 +299,8 @@ export const YEARLY_PLANS = [
       '600 render credits every month',
       '5-minute longform clips',
       'Top tier queue priority',
-      'Save ₹7,198 annually (2 Months Free)'
+      'Save ₹7,198 annually (2 Months Free)',
+      'AI Editor: all caption & voice styles (Cricket, Shayari, Villain, Hype…), audio cleanup & silence cut'
     ]
   },
   {
@@ -307,7 +319,8 @@ export const YEARLY_PLANS = [
       '1,500 render credits every month',
       'Hardware-isolated GPU rendering',
       'VIP 24/7 dedicated queue',
-      'Save ₹14,398 annually (2 Months Free)'
+      'Save ₹14,398 annually (2 Months Free)',
+      'AI Editor: all caption & voice styles (Cricket, Shayari, Villain, Hype…), audio cleanup & silence cut'
     ]
   }
 ];
@@ -401,7 +414,8 @@ export const DAY_PASS = {
     '90-second video clips length',
     'All 50+ AI voices & captions unlocked',
     'Priority render queue for 24 hours',
-    'Single one-time payment of ₹99 / $1.50'
+    'Single one-time payment of ₹99 / $1.50',
+    'AI Editor: all caption & voice styles (Cricket, Shayari, Villain, Hype…), audio cleanup & silence cut'
   ]
 };
 
