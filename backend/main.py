@@ -108,6 +108,9 @@ try:
     from backend.routes_dashboard import routes_dashboard
     from backend.routes_autoclip import routes_autoclip, startup as _autoclip_startup
     from backend.routes_transcribe import routes_transcribe
+    from backend.routes_studio import db as _studio_db
+    from backend.services.autopilot_retention import retention_days as _autopilot_retention_days
+    from backend.services.autopilot_retention import retention_loop as _autopilot_retention_loop
 except (ModuleNotFoundError, ImportError):
     from security.zero_trust import ZeroTrustMiddleware, cors_kwargs, issue_token_endpoint, legacy_verify
     from security.zero_trust import (authenticate_admin as _zt_authenticate_admin, admin_locked as _zt_admin_locked,
@@ -125,6 +128,9 @@ except (ModuleNotFoundError, ImportError):
     from routes_dashboard import routes_dashboard
     from routes_autoclip import routes_autoclip, startup as _autoclip_startup
     from routes_transcribe import routes_transcribe  # type: ignore
+    from routes_studio import db as _studio_db  # type: ignore
+    from services.autopilot_retention import retention_days as _autopilot_retention_days  # type: ignore
+    from services.autopilot_retention import retention_loop as _autopilot_retention_loop  # type: ignore
 
 # Security & Origin Configuration
 ALLOWED_ORIGINS = [
@@ -4524,10 +4530,18 @@ def _validate_production_configuration():
         raise RuntimeError("JOBS_DIR is not writable; configure a persistent writable volume.")
 
 
+_autopilot_retention_task = None
+
+
 async def _startup_job_queue():
+    global _autopilot_retention_task
     _validate_production_configuration()
     job_manager.start()
     await _autoclip_startup()  # isolated AutoClip module: inline worker + housekeeping
+    if _autopilot_retention_days() > 0 and (
+        _autopilot_retention_task is None or _autopilot_retention_task.done()
+    ):
+        _autopilot_retention_task = asyncio.get_running_loop().create_task(_autopilot_retention_loop(_studio_db))
 
 
 from contextlib import asynccontextmanager

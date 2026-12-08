@@ -338,6 +338,14 @@ async def job_publish(request: Request) -> Response:
     platforms = b.get("platforms") or {}
     if not isinstance(platforms, dict) or not platforms:
         raise ValueError("platforms is required, e.g. {\"youtube\": {\"privacy\": \"public\"}}")
+    rows = await db.select("ap_jobs", {
+        "id": f"eq.{request.path_params['id']}",
+        "select": "id,video_path",
+    })
+    if not rows:
+        return error(request, 404, "NotFound", "job not found")
+    if not rows[0].get("video_path"):
+        return error(request, 410, "FileExpired", "This video's file has expired")
     row = {"kind": "publish", "spec": {"source_job": request.path_params["id"], "platforms": platforms}}
     return _ok(await db.insert("ap_jobs", row), 201)
 

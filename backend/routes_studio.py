@@ -153,7 +153,8 @@ class _DB:
     async def remove_files(self, paths: List[str]) -> None:
         paths = [p for p in paths if p]
         if paths:
-            await self.client().request("DELETE", f"{self.url}/storage/v1/object/autopilot", json={"prefixes": paths})
+            r = await self.client().request("DELETE", f"{self.url}/storage/v1/object/autopilot", json={"prefixes": paths})
+            r.raise_for_status()
 
 
 db = _DB()
@@ -898,7 +899,9 @@ async def job_regen(request: Request, me: Dict[str, Any]) -> Response:
 @route()
 async def job_publish(request: Request, me: Dict[str, Any]) -> Response:
     b = await _body(request)
-    src = await _own(me, "ap_jobs", request.path_params["id"], "id")
+    src = await _own(me, "ap_jobs", request.path_params["id"], "id,video_path")
+    if not src.get("video_path"):
+        return error(request, 410, "FileExpired", "This video's file has expired")
     platforms = b.get("platforms") or {}
     if not isinstance(platforms, dict) or not platforms:
         raise ValueError("choose at least one account")
