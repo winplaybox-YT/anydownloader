@@ -362,6 +362,29 @@ def test_owner_free_plan_clears_admin_expiry(account, monkeypatch):
     assert tuple(user) == ("free", "active", None)
 
 
+@pytest.mark.parametrize(("subscription_status", "expected_subscription_id"), [
+    ("cancelled", None),
+    ("active", "sub-owner-plan-change"),
+])
+def test_owner_plan_change_clears_only_ended_subscription_id(account, monkeypatch, subscription_status, expected_subscription_id):
+    subscription_id = "sub-owner-plan-change"
+    with auth._connect(immediate=True) as conn:
+        conn.execute("UPDATE users SET dodo_subscription_id=? WHERE id='v2-user'", (subscription_id,))
+        conn.execute("""INSERT INTO subscriptions
+            (subscription_id, entity_type, entity_id, plan_id, status, updated_at)
+            VALUES (?, 'user', 'v2-user', 'plan1', ?, ?)""",
+                     (subscription_id, subscription_status, time.time()))
+    response = owner_billing_client(monkeypatch, account).post("/api/admin/billing/users", json={
+        "action": "set_plan", "user": "v2-user", "plan": "plan2", "days": 30,
+        "grant_credits": False, "reason": "customer plan change",
+    })
+    assert response.status_code == 200, response.text
+    with auth._connect() as conn:
+        user = conn.execute("SELECT plan, dodo_subscription_id FROM users WHERE id='v2-user'").fetchone()
+    assert user["plan"] == "plan2"
+    assert user["dodo_subscription_id"] == expected_subscription_id
+
+
 def test_owner_day_pass_uses_its_default_renewal(account, monkeypatch):
     started = time.time()
     response = owner_billing_client(monkeypatch, account).post("/api/admin/billing/users", json={

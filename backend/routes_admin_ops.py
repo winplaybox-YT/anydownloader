@@ -168,26 +168,37 @@ async def billing_admin(request: Request) -> Response:
                         if not plan_spec or auth_service.plan_kind(plan_spec["id"]) == "pack":
                             raise ValueError("Select a known non-pack plan.")
                         plan_id = plan_spec["id"]
-                        row = conn.execute("SELECT id, plan FROM users WHERE id=? OR email=? OR username=?",
+                        row = conn.execute("SELECT id, plan, dodo_subscription_id FROM users WHERE id=? OR email=? OR username=?",
                                            (target, target, target)).fetchone()
                         if not row:
                             raise ValueError("User not found.")
                         user_id = row["id"]
                         old_plan = row["plan"] or "free"
+                        subscription_id = row["dodo_subscription_id"]
+                        active_subscription = conn.execute("""SELECT 1 FROM subscriptions
+                            WHERE subscription_id=? AND status NOT IN ('cancelled', 'expired', 'failed')""",
+                                                           (subscription_id,)).fetchone() if subscription_id else None
+                        clear_subscription_id = bool(subscription_id and not active_subscription)
                         now = time.time()
                         if plan_id == "free":
                             conn.execute("""UPDATE users SET plan='free', plan_status='active',
-                                plan_admin_expires_at=NULL, updated_at=? WHERE id=?""", (now, user_id))
+                                plan_admin_expires_at=NULL,
+                                dodo_subscription_id=CASE WHEN ? THEN NULL ELSE dodo_subscription_id END,
+                                updated_at=? WHERE id=?""", (clear_subscription_id, now, user_id))
                         elif auth_service.plan_kind(plan_id) == "pass":
                             renews_at = now + (days * 86400 if days is not None else auth_service.DAY_PASS_SECONDS)
                             conn.execute("""UPDATE users SET plan=?, plan_status='active', plan_renews_at=?,
-                                plan_admin_expires_at=NULL, updated_at=? WHERE id=?""",
-                                         (plan_id, renews_at, now, user_id))
+                                plan_admin_expires_at=NULL,
+                                dodo_subscription_id=CASE WHEN ? THEN NULL ELSE dodo_subscription_id END,
+                                updated_at=? WHERE id=?""",
+                                         (plan_id, renews_at, clear_subscription_id, now, user_id))
                         else:
                             expires_at = now + days * 86400 if days is not None else None
                             conn.execute("""UPDATE users SET plan=?, plan_status='active',
-                                plan_admin_expires_at=?, updated_at=? WHERE id=?""",
-                                         (plan_id, expires_at, now, user_id))
+                                plan_admin_expires_at=?,
+                                dodo_subscription_id=CASE WHEN ? THEN NULL ELSE dodo_subscription_id END,
+                                updated_at=? WHERE id=?""",
+                                         (plan_id, expires_at, clear_subscription_id, now, user_id))
                         credits = int(plan_spec.get("credits") or 0)
                         if grant_credits and credits > 0:
                             auth_service._change_balance(conn, "user", user_id, credits, "admin_grant", None,
