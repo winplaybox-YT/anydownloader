@@ -127,7 +127,11 @@ export default function AdminDashboardPage() {
       const j = await r.json().catch(() => ({}));
       if (r.status === 401) {
         if (!k) {
-          if (!ownerModeRef.current && !['not_owner', 'no_token'].includes(j?.reason)) setErr(j?.error || 'Sign in to continue.');
+          if (ownerModeRef.current) {
+            ownerModeRef.current = false;
+            setOwnerMode(false);
+            setData(null);
+          } else if (!['not_owner', 'no_token'].includes(j?.reason)) setErr(j?.error || 'Sign in to continue.');
           return;
         }
         setErr(j?.error || 'Session ended. Sign in again.'); setKey(''); try { sessionStorage.removeItem(TOKEN_STORE); } catch { /* ignore */ } return;
