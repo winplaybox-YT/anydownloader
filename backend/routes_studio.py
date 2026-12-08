@@ -153,7 +153,8 @@ class _DB:
     async def remove_files(self, paths: List[str]) -> None:
         paths = [p for p in paths if p]
         if paths:
-            await self.client().request("DELETE", f"{self.url}/storage/v1/object/autopilot", json={"prefixes": paths})
+            r = await self.client().request("DELETE", f"{self.url}/storage/v1/object/autopilot", json={"prefixes": paths})
+            r.raise_for_status()
 
 
 db = _DB()

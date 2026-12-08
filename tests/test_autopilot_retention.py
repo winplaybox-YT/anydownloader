@@ -9,9 +9,10 @@ from backend.services.autopilot_retention import expired_jobs, purge_expired, re
 
 
 class FakeDB:
-    def __init__(self, rows=None, configured=True):
+    def __init__(self, rows=None, configured=True, remove_error=None):
         self.rows = rows or []
         self.configured = configured
+        self.remove_error = remove_error
         self.select_calls = []
         self.removed_paths = []
         self.updates = []
@@ -21,6 +22,8 @@ class FakeDB:
         return self.rows
 
     async def remove_files(self, paths):
+        if self.remove_error:
+            raise self.remove_error
         self.removed_paths.extend(paths)
 
     async def update(self, table, match, fields):
@@ -129,6 +132,15 @@ class TestAutopilotRetention(unittest.IsolatedAsyncioTestCase):
         db = FakeDB([_job("old", self.now)])
         self.assertEqual(await purge_expired(db, now_ts=self.now, days=0), 0)
         self.assertEqual(db.select_calls, [])
+
+    async def test_storage_delete_failure_prevents_path_update(self):
+        db = FakeDB([_job("old", self.now)], remove_error=RuntimeError("storage delete failed"))
+
+        with self.assertRaisesRegex(RuntimeError, "storage delete failed"):
+            await purge_expired(db, now_ts=self.now, days=14)
+
+        self.assertEqual(db.updates, [])
+        self.assertEqual(db.removed_paths, [])
 
     def test_retention_days_default_disable_and_clamp(self):
         with patch.dict(os.environ, {}, clear=True):
