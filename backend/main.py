@@ -2244,9 +2244,13 @@ async def extract_handler(request):
 try:
     from backend.utils import ytdlp_opts as _yo
     from backend.services import analytics as _analytics, yt_guard as _yt_guard
+    from backend.services import auth_service
+    from backend.services.billing import entitlements
 except (ModuleNotFoundError, ImportError):
     from utils import ytdlp_opts as _yo  # type: ignore
     from services import analytics as _analytics, yt_guard as _yt_guard  # type: ignore
+    from services import auth_service  # type: ignore
+    from services.billing import entitlements  # type: ignore
 
 _find_js_runtimes = _yo.find_js_runtimes
 _normalize_netscape_cookies = _yo.normalize_netscape_cookies
@@ -4374,13 +4378,19 @@ async def ovd_admin_login_handler(request):
 
 
 async def ovd_analytics_handler(request):
+    identity = auth_service.resolve_request_identity(request, create_guest=False)
+    owner = entitlements.is_owner(identity)
+    tok = _zt_bearer(request)
+    if not owner and ((tok and tok.startswith("wpb")) or (not tok and request.cookies.get("wpb_session"))):
+        return JSONResponse({"ok": False, "reason": "not_owner",
+                             "error": "Sign in with the owner account to open this dashboard."},
+                            status_code=401, headers={"Cache-Control": "no-store"})
     ip = _zt_client_ip(request)
-    if await asyncio.to_thread(_zt_admin_locked, ip):
+    if not owner and await asyncio.to_thread(_zt_admin_locked, ip):
         return JSONResponse({"ok": False, "error": "Too many failed attempts. Try again later."}, status_code=429)
-    who = _zt_authenticate_admin(request)
+    who = identity["email"] if owner else _zt_authenticate_admin(request)
     reason = "ok"
     if not who:
-        tok = _zt_bearer(request)
         who = _verify_session(tok) if tok and tok.startswith("ovdadm.") else None
     if not who:
         who, reason = await _google_admin_check(request)

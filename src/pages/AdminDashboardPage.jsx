@@ -85,6 +85,8 @@ export default function AdminDashboardPage() {
   const [err, setErr] = useState('');
   const [loading, setLoading] = useState(false);
   const abort = useRef(null);
+  const ownerModeRef = useRef(false);
+  const [ownerMode, setOwnerMode] = useState(false);
   const [user, setUser] = useState('');
   const [pass, setPass] = useState('');
   const [busy, setBusy] = useState(false);
@@ -99,22 +101,47 @@ export default function AdminDashboardPage() {
       const j = await r.json().catch(() => ({}));
       if (!r.ok || !j.token) { setErr(j?.error || `Server error ${r.status}`); return; }
       try { sessionStorage.setItem(TOKEN_STORE, j.token); } catch { /* ignore */ }
+      abort.current?.abort();
+      ownerModeRef.current = false;
+      setOwnerMode(false);
       setPass(''); setKey(j.token);
     } catch { setErr('Could not reach the server. It may be waking up, try again in a minute.'); }
     finally { setBusy(false); }
   };
 
   const load = useCallback(async (k = key, d = days) => {
-    if (!k) return;
+    let siteToken = '';
+    if (!k) {
+      try { siteToken = localStorage.getItem('wpb_token') || ''; } catch { /* ignore */ }
+    }
     abort.current?.abort();
     const ctl = new AbortController(); abort.current = ctl;
     setLoading(true); setErr('');
     try {
-      const r = await fetch(`${BACKEND_BASE}/api/ovd/analytics?days=${d}`, { headers: { Authorization: `Bearer ${k}` }, signal: ctl.signal });
+      const headers = {};
+      if (k) headers.Authorization = `Bearer ${k}`;
+      else if (siteToken) headers.Authorization = `Bearer ${siteToken}`;
+      const options = { headers, signal: ctl.signal };
+      if (!k) options.credentials = 'include';
+      const r = await fetch(`${BACKEND_BASE}/api/ovd/analytics?days=${d}`, options);
       const j = await r.json().catch(() => ({}));
-      if (r.status === 401) { setErr(j?.error || 'Session ended. Sign in again.'); setKey(''); try { sessionStorage.removeItem(TOKEN_STORE); } catch { /* ignore */ } return; }
+      if (r.status === 401) {
+        if (!k) {
+          if (ownerModeRef.current) {
+            ownerModeRef.current = false;
+            setOwnerMode(false);
+            setData(null);
+          } else if (!['not_owner', 'no_token'].includes(j?.reason)) setErr(j?.error || 'Sign in to continue.');
+          return;
+        }
+        setErr(j?.error || 'Session ended. Sign in again.'); setKey(''); try { sessionStorage.removeItem(TOKEN_STORE); } catch { /* ignore */ } return;
+      }
       if (r.status === 429) { setErr('Too many failed attempts. Wait a few minutes.'); return; }
       if (!r.ok || !j.ok) { setErr(j?.error?.message || j?.error || `Server error ${r.status}`); return; }
+      if (!k) {
+        ownerModeRef.current = true;
+        setOwnerMode(true);
+      }
       setData(j);
     } catch (e) {
       if (e.name !== 'AbortError') setErr('Could not reach the server. It may be waking up, try again in a minute.');
@@ -123,12 +150,12 @@ export default function AdminDashboardPage() {
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
-    if (!key) return undefined;
+    if (!key && !ownerMode) return undefined;
     const t = setInterval(() => { if (!document.hidden) load(); }, 30000);
     return () => clearInterval(t);
-  }, [key, load]);
+  }, [key, ownerMode, load]);
 
-  if (!key) {
+  if (!key && !ownerMode) {
     return (
       <div className="max-w-sm mx-auto px-4 py-20">
         <form onSubmit={signIn} className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 shadow-[var(--shadow-2)] space-y-4">
@@ -164,11 +191,13 @@ export default function AdminDashboardPage() {
                 className={`h-10 px-2.5 sm:px-3 text-sm font-semibold whitespace-nowrap ${days === d ? 'bg-[var(--text)] text-[var(--bg)]' : 'bg-[var(--surface)]'}`}>{l}</button>
             ))}
           </div>
+          {ownerMode && <span className="text-sm text-[var(--text-muted)]">Signed in as owner</span>}
           <button type="button" onClick={() => load()} aria-label="Refresh" className="w-10 h-10 grid place-items-center rounded-xl border border-[var(--border)] bg-[var(--surface)]">
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
           </button>
-          <button type="button" aria-label="Sign out" onClick={() => { try { sessionStorage.removeItem(TOKEN_STORE); } catch { /* ignore */ } setKey(''); setData(null); }}
+          {!ownerMode && <button type="button" aria-label="Sign out" onClick={() => { try { sessionStorage.removeItem(TOKEN_STORE); } catch { /* ignore */ } ownerModeRef.current = false; setOwnerMode(false); setKey(''); setData(null); }}
             className="h-10 px-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] text-sm font-semibold flex items-center gap-1.5"><LogOut className="w-4 h-4" /><span className="hidden sm:inline">Sign out</span></button>
+          }
         </div>
       </div>
 

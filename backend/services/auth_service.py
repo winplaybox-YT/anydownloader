@@ -196,7 +196,8 @@ def _init_db(force: bool = False) -> None:
             """)
             for ddl in ("password_hash TEXT", "dodo_subscription_id TEXT", "username TEXT", "google_sub TEXT",
                         "email_verified INTEGER DEFAULT 0", "session_version INTEGER DEFAULT 1",
-                        "plan_status TEXT DEFAULT 'active'", "plan_renews_at REAL", "is_disabled INTEGER DEFAULT 0"):
+                        "plan_status TEXT DEFAULT 'active'", "plan_renews_at REAL", "plan_admin_expires_at REAL",
+                        "is_disabled INTEGER DEFAULT 0"):
                 _add_column(conn, "users", ddl)
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS guest_sessions (
@@ -589,6 +590,7 @@ def _user_identity(u: Dict[str, Any]) -> Dict[str, Any]:
 def _free_user_daily_topup(conn: sqlite3.Connection, u: Dict[str, Any]) -> None:
     """Time-based entitlements, applied lazily whenever the account is used:
     - an expired 24-hour pass falls back to Free;
+    - an expired admin plan restores an active subscription when present, otherwise Free;
     - yearly plans receive their monthly credits once per 30 days of the paid year;
     - Free accounts are topped back up to the daily floor."""
     from backend.services.billing import credit_ledger
@@ -600,6 +602,20 @@ def _free_user_daily_topup(conn: sqlite3.Connection, u: Dict[str, Any]) -> None:
         conn.execute("UPDATE users SET plan = 'free', plan_status = 'expired', updated_at = ? WHERE id = ?", (now, u["id"]))
         u["plan"], u["plan_status"] = "free", "expired"
         plan = "free"
+    if u.get("plan_admin_expires_at") is not None and float(u["plan_admin_expires_at"]) < now:
+        subscription = None
+        if u.get("dodo_subscription_id"):
+            subscription = conn.execute("""SELECT s.plan_id FROM subscriptions s
+                WHERE s.subscription_id = ? AND s.status = 'active'
+                AND COALESCE((SELECT g.status FROM payment_grants g WHERE g.subscription_id = s.subscription_id
+                              ORDER BY g.created_at DESC LIMIT 1), 'granted') NOT LIKE 'reversed:%'""",
+                                        (u["dodo_subscription_id"],)).fetchone()
+        paid_plan = subscription["plan_id"] if subscription and plan_kind(subscription["plan_id"]) == "subscription" else None
+        restored_plan, restored_status = (paid_plan, "active") if paid_plan else ("free", "expired")
+        conn.execute("""UPDATE users SET plan = ?, plan_status = ?, plan_admin_expires_at = NULL,
+                        updated_at = ? WHERE id = ?""", (restored_plan, restored_status, now, u["id"]))
+        u["plan"], u["plan_status"], u["plan_admin_expires_at"] = restored_plan, restored_status, None
+        plan = restored_plan
     if plan.endswith("_yearly"):
         g = conn.execute("""SELECT payment_id, credits, created_at FROM payment_grants
                             WHERE entity_type='user' AND entity_id=? AND plan_id=? AND status='granted'
@@ -633,7 +649,7 @@ def _merge_guest(conn: sqlite3.Connection, user: Dict[str, Any], guest_id: Optio
         return
     g = dict(grow)
     if g.get("plan") and g["plan"] != "free" and (user.get("plan") or "free") == "free":
-        conn.execute("UPDATE users SET plan = ?, dodo_subscription_id = ? WHERE id = ?",
+        conn.execute("UPDATE users SET plan = ?, dodo_subscription_id = ?, plan_admin_expires_at = NULL WHERE id = ?",
                      (g["plan"], g.get("dodo_subscription_id"), user["id"]))
         conn.execute("UPDATE subscriptions SET entity_type = 'user', entity_id = ? WHERE entity_type = 'guest' AND entity_id = ?",
                      (user["id"], guest_id))
@@ -1035,11 +1051,12 @@ def grant_payment(payment_id: str, owner: Tuple[str, str], plan: Dict[str, Any],
             if entity_type == "user":
                 if kind == "pass":
                     conn.execute("""UPDATE users SET plan = ?, plan_status = 'active', dodo_subscription_id = NULL,
-                                    plan_renews_at = ?, updated_at = ? WHERE id = ?""",
+                                    plan_renews_at = ?, plan_admin_expires_at = NULL, updated_at = ? WHERE id = ?""",
                                  (plan["id"], now + DAY_PASS_SECONDS, now, entity_id))
                 else:
                     conn.execute("""UPDATE users SET plan = ?, plan_status = 'active',
-                                    dodo_subscription_id = COALESCE(?, dodo_subscription_id), updated_at = ? WHERE id = ?""",
+                                    dodo_subscription_id = COALESCE(?, dodo_subscription_id),
+                                    plan_admin_expires_at = NULL, updated_at = ? WHERE id = ?""",
                                  (plan["id"], subscription_id or None, now, entity_id))
             else:
                 conn.execute("""UPDATE guest_sessions SET plan = ?, max_resolution = ?, dodo_subscription_id = COALESCE(?, dodo_subscription_id)
@@ -1108,7 +1125,8 @@ def update_subscription_status(subscription_id: str, status: str, owner: Optiona
             if attached and attached["dodo_subscription_id"] == subscription_id:
                 _set_plan_free(conn, entity_type, entity_id, status)
         elif entity_type == "user" and plan_id and plan_kind(plan_id) == "subscription":
-            conn.execute("""UPDATE users SET plan = ?, plan_status = 'active', dodo_subscription_id = ?, plan_renews_at = COALESCE(?, plan_renews_at)
+            conn.execute("""UPDATE users SET plan = ?, plan_status = 'active', dodo_subscription_id = ?,
+                            plan_renews_at = COALESCE(?, plan_renews_at), plan_admin_expires_at = NULL
                             WHERE id = ?""", (plan_id, subscription_id, next_billing_at, entity_id))
     return {"ok": True, "action": f"subscription_{status}"}
 

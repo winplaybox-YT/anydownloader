@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from typing import Any, Dict
 
 from starlette.requests import Request
@@ -151,14 +152,73 @@ async def billing_admin(request: Request) -> Response:
                 return JSONResponse({"ok": True, "offer": plans_catalog.save(body, actor)}, headers=NO_STORE)
             with auth_service._connect(immediate=True) as conn:
                 if tab == "users":
-                    target, amount, reason = str(body.get("user", "")).strip().lower(), body.get("amount"), str(body.get("reason", "")).strip()
-                    if type(amount) is not int or not 0 < amount <= 100_000 or not 4 <= len(reason) <= 180:
-                        raise ValueError("Provide a positive grant and a reason (4–180 characters).")
-                    row = conn.execute("SELECT id FROM users WHERE id=? OR email=? OR username=?", (target,target,target)).fetchone()
-                    if not row:
-                        raise ValueError("User not found.")
-                    auth_service._change_balance(conn, "user", row["id"], amount, "admin_grant", None, reason)
-                    plans_catalog.audit(conn, actor, "credit_grant", f"{row['id']}: +{amount} ({reason})")
+                    action = body.get("action")
+                    if action == "set_plan":
+                        target = str(body.get("user", "")).strip().lower()
+                        plan_id = str(body.get("plan") or "").strip()
+                        days = body.get("days")
+                        grant_credits = body.get("grant_credits")
+                        reason_value = body.get("reason")
+                        reason = reason_value.strip() if isinstance(reason_value, str) else ""
+                        if days is not None and (type(days) is not int or not 1 <= days <= 3650):
+                            raise ValueError("Days must be null or an integer from 1 to 3650.")
+                        if type(grant_credits) is not bool or not 4 <= len(reason) <= 180:
+                            raise ValueError("Provide a credit choice and a reason (4–180 characters).")
+                        plan_spec = auth_service.get_plan(plan_id)
+                        if not plan_spec or auth_service.plan_kind(plan_spec["id"]) == "pack":
+                            raise ValueError("Select a known non-pack plan.")
+                        plan_id = plan_spec["id"]
+                        row = conn.execute("SELECT id, plan, dodo_subscription_id FROM users WHERE id=? OR email=? OR username=?",
+                                           (target, target, target)).fetchone()
+                        if not row:
+                            raise ValueError("User not found.")
+                        user_id = row["id"]
+                        old_plan = row["plan"] or "free"
+                        subscription_id = row["dodo_subscription_id"]
+                        active_subscription = conn.execute("""SELECT 1 FROM subscriptions
+                            WHERE subscription_id=? AND status NOT IN ('cancelled', 'expired', 'failed')""",
+                                                           (subscription_id,)).fetchone() if subscription_id else None
+                        clear_subscription_id = bool(subscription_id and not active_subscription)
+                        now = time.time()
+                        if plan_id == "free":
+                            conn.execute("""UPDATE users SET plan='free', plan_status='active',
+                                plan_admin_expires_at=NULL,
+                                dodo_subscription_id=CASE WHEN ? THEN NULL ELSE dodo_subscription_id END,
+                                updated_at=? WHERE id=?""", (clear_subscription_id, now, user_id))
+                        elif auth_service.plan_kind(plan_id) == "pass":
+                            renews_at = now + (days * 86400 if days is not None else auth_service.DAY_PASS_SECONDS)
+                            conn.execute("""UPDATE users SET plan=?, plan_status='active', plan_renews_at=?,
+                                plan_admin_expires_at=NULL,
+                                dodo_subscription_id=CASE WHEN ? THEN NULL ELSE dodo_subscription_id END,
+                                updated_at=? WHERE id=?""",
+                                         (plan_id, renews_at, clear_subscription_id, now, user_id))
+                        else:
+                            expires_at = now + days * 86400 if days is not None else None
+                            conn.execute("""UPDATE users SET plan=?, plan_status='active',
+                                plan_admin_expires_at=?,
+                                dodo_subscription_id=CASE WHEN ? THEN NULL ELSE dodo_subscription_id END,
+                                updated_at=? WHERE id=?""",
+                                         (plan_id, expires_at, clear_subscription_id, now, user_id))
+                        credits = int(plan_spec.get("credits") or 0)
+                        if grant_credits and credits > 0:
+                            auth_service._change_balance(conn, "user", user_id, credits, "admin_grant", None,
+                                                        f"Plan change to {plan_id}: {reason}")
+                        days_label = days if days is not None else "no expiry"
+                        credits_label = f"+{credits}" if grant_credits and credits > 0 else "none"
+                        plans_catalog.audit(conn, actor, "plan_change",
+                                            f"{user_id}: {old_plan} -> {plan_id} ({days_label} days, "
+                                            f"credits {credits_label}) {reason}")
+                    elif action is not None:
+                        raise ValueError("Unknown users action.")
+                    else:
+                        target, amount, reason = str(body.get("user", "")).strip().lower(), body.get("amount"), str(body.get("reason", "")).strip()
+                        if type(amount) is not int or not 0 < amount <= 100_000 or not 4 <= len(reason) <= 180:
+                            raise ValueError("Provide a positive grant and a reason (4–180 characters).")
+                        row = conn.execute("SELECT id FROM users WHERE id=? OR email=? OR username=?", (target,target,target)).fetchone()
+                        if not row:
+                            raise ValueError("User not found.")
+                        auth_service._change_balance(conn, "user", row["id"], amount, "admin_grant", None, reason)
+                        plans_catalog.audit(conn, actor, "credit_grant", f"{row['id']}: +{amount} ({reason})")
                 elif tab == "voices":
                     vid, tier, active, cost = (body.get(key) for key in ("id", "tier", "enabled", "credits"))
                     from backend.services.video_editor.options import VOICE_BY_ID
@@ -170,6 +230,7 @@ async def billing_admin(request: Request) -> Response:
                 else:
                     return JSONResponse({"error": "Read-only section."}, status_code=405, headers=NO_STORE)
             return JSONResponse({"ok": True}, headers=NO_STORE)
+        user_plans = None
         if tab == "plans":
             rows = plans_catalog.offers(admin=True)
         elif tab == "voices":
@@ -178,8 +239,18 @@ async def billing_admin(request: Request) -> Response:
             with auth_service._connect() as conn:
                 if tab == "users":
                     query = request.query_params.get("q", "").strip().lower()[:120]
-                    rows = conn.execute("""SELECT id,email,username,plan,credits FROM users
+                    rows = conn.execute("""SELECT id,email,username,plan,credits,plan_status,plan_renews_at,plan_admin_expires_at FROM users
                        WHERE instr(lower(email),?)>0 OR instr(username,?)>0 ORDER BY created_at DESC LIMIT 50""", (query,query))
+                    available = {}
+                    for plan in [*auth_service.DEFAULT_PLANS, *auth_service.get_all_plans()]:
+                        if plan.get("id"):
+                            available[plan["id"]] = plan
+                    user_plans = []
+                    for plan_id, fallback in available.items():
+                        plan = auth_service.get_plan(plan_id) or fallback
+                        if auth_service.plan_kind(plan_id) != "pack":
+                            user_plans.append({"id": plan_id, "name": plan.get("name") or plan_id,
+                                               "credits": int(plan.get("credits") or 0)})
                 elif tab == "payments":
                     rows = conn.execute("SELECT * FROM payment_grants ORDER BY created_at DESC LIMIT 100")
                 elif tab == "audit":
@@ -187,7 +258,10 @@ async def billing_admin(request: Request) -> Response:
                 else:
                     return JSONResponse({"error": "Unknown admin section."}, status_code=404, headers=NO_STORE)
                 rows = [dict(row) for row in rows]
-        return JSONResponse({"ok": True, "rows": rows}, headers=NO_STORE)
+        result = {"ok": True, "rows": rows}
+        if user_plans is not None:
+            result["plans"] = user_plans
+        return JSONResponse(result, headers=NO_STORE)
     except (ValueError, TypeError) as exc:
         return JSONResponse({"error": str(exc)}, status_code=400, headers=NO_STORE)
 

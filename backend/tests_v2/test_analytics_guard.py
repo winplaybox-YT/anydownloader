@@ -44,6 +44,7 @@ def _client():
 
 ORIGIN = {"Origin": "https://ovd.winplaybox.in"}
 OWNER = "owner@example.com"
+SITE_OWNER = "sagarsuthar530@gmail.com"
 
 
 def test_download_error_is_tracked_and_dashboard_requires_login(monkeypatch):
@@ -70,6 +71,51 @@ def test_download_error_is_tracked_and_dashboard_requires_login(monkeypatch):
     assert j["youtube"]["breaker"]["open"] is False
     assert len(j["daily"]) == 7 and sum(j["hourly_ist"]) == 1
     assert "127.0.0.1" not in str(j["recent"])      # no IPs leak into the dashboard payload
+
+
+def test_owner_site_session_opens_analytics(monkeypatch):
+    import backend.main as m
+
+    identity = {"authenticated": True, "email_verified": True, "email": SITE_OWNER}
+    monkeypatch.setattr(m.auth_service, "resolve_request_identity",
+                        lambda request, create_guest=False: identity)
+
+    async def fetch_rows(days):
+        return [{"day": days}]
+
+    monkeypatch.setattr(m._analytics, "fetch_rows", fetch_rows)
+    monkeypatch.setattr(m._analytics, "summarize",
+                        lambda rows, days, state: {"totals": {"visitors": len(rows)}})
+    monkeypatch.setattr(m._yt_guard, "state", lambda: {})
+
+    response = _client().get("/api/ovd/analytics", headers={
+        **ORIGIN, "Authorization": "Bearer wpb_owner_session",
+    })
+    assert response.status_code == 200
+    assert response.json()["totals"]["visitors"] == 1
+
+
+def test_non_owner_site_session_is_rejected_without_lockout(monkeypatch):
+    import backend.main as m
+
+    identity = {"authenticated": True, "email_verified": True, "email": "visitor@example.com"}
+    monkeypatch.setattr(m.auth_service, "resolve_request_identity",
+                        lambda request, create_guest=False: identity)
+    lock_checks, failures = [], []
+    monkeypatch.setattr(m, "_zt_admin_locked", lambda ip: lock_checks.append(ip) or True)
+    monkeypatch.setattr(m, "_zt_admin_failure", lambda ip: failures.append(ip))
+
+    response = _client().get("/api/ovd/analytics", headers={
+        **ORIGIN, "Authorization": "Bearer wpb_visitor_session",
+    })
+    assert response.status_code == 401
+    assert response.json() == {
+        "ok": False,
+        "reason": "not_owner",
+        "error": "Sign in with the owner account to open this dashboard.",
+    }
+    assert lock_checks == []
+    assert failures == []
 
 
 def test_google_admin_allowlist(monkeypatch):
